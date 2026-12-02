@@ -107,38 +107,55 @@ export function createScreens(ctx){
   }
   q.oninput=draw;draw();dialog('Режимы и история',p);
  }
- function offlinePanel(){
-  const section=el('section',null,{'aria-label':'Автономный режим'}), summary=el('p','Проверяю автономный режим…',{'role':'status'});
-  const labels={
-   ready:'готово без сети',missing:'не все файлы сохранены',pending:'ещё не активировано',
-   unavailable:'браузер не поддерживает',unknown:'пока не подтверждено',
-  };
+ function offlinePanel({canPrepare=false}={}){
+  const section=el('section',null,{class:'settings-group','aria-label':'Автономный режим'});
+  const summary=el('p','Проверяю автономный режим…',{'role':'status'});
+  const tip=el('small','',{'data-cache-tip':''}), actions=el('div',null,{class:'offline-actions'});
+  const labels={ready:'готово без сети',missing:'не все файлы сохранены',pending:'ещё не активировано',
+   unavailable:'браузер не поддерживает',unknown:'пока не подтверждено'};
+  let loading=false, attempt=0;
   async function read(){
-   summary.textContent='Проверяю автономный режим…';
+   const request=++attempt;summary.textContent='Проверяю автономный режим…';
    try{
     const s=await offlineReadiness();
-    summary.textContent='Калькулятор: '+labels[s.core]+'. OCR: '+(s.ocr==='missing'?'пакет не загружен полностью':labels[s.ocr])+'.';
-    const action=section.querySelector('[data-cache-tip]');
-    action.textContent=s.core==='ready'?'': 'Откройте приложение с интернетом и проверьте статус после загрузки.';
-   }catch{summary.textContent='Не удалось проверить автономную готовность.'}
+    if(request!==attempt)return;
+    summary.textContent='Калькулятор: '+labels[s.core]+'. OCR: '+(s.ocr==='missing'?
+     `пакет не загружен полностью (${s.ocrCached} из ${s.ocrTotal}).`:labels[s.ocr]+'.');
+    tip.textContent=s.ocr==='missing'?'Подключитесь к интернету, чтобы загрузить недостающие файлы OCR.':
+     s.core!=='ready'?'Откройте приложение с интернетом и дождитесь загрузки.':'';
+   }catch{if(request===attempt)summary.textContent='Не удалось проверить автономную готовность.'}
   }
-  section.append(summary,el('small','',{'data-cache-tip':''}),el('div',null,{class:'dialog-actions'}));
-  section.lastChild.append(b('Проверить офлайн-готовность',read));
+  const verify=b('Проверить офлайн-готовность',read);
+  actions.append(verify);
+  const prepare=canPrepare?b('Подготовить OCR офлайн',async()=>{
+   if(loading)return;loading=true;++attempt;prepare.disabled=verify.disabled=true;
+   try{await ctx.prepareOfflineOCR({onProgress:e=>{summary.textContent='Загрузка OCR: '+Math.round(e.progress*100)+'%.';}});await read();}
+   catch{await read();tip.textContent='Не удалось дозагрузить OCR. Проверьте соединение и повторите попытку.';}
+   finally{prepare.disabled=verify.disabled=false;loading=false;}
+  }):null;
+  if(prepare)actions.append(prepare);
+  section.append(el('h3','Автономный режим'),summary,tip,actions);
   void read();return section;
  }
  async function settings(){
   if(!ctx.db)throw new Error('Хранилище пока недоступно.');
-  const p=shell(), selector=field(p,'profile','Профиль станка',ctx.state.profile.id,{choices:[ctx.profiles.find(x=>x.id===ctx.defaultProfile.id)??ctx.defaultProfile,...ctx.profiles.filter(x=>x.id!==ctx.defaultProfile.id)].map(x=>[x.id,x.label])});
-  p.append(offlinePanel());
+  const p=el('div',null,{class:'settings-panel'}), group=title=>{
+   const card=el('section',null,{class:'settings-group','aria-label':title});card.append(el('h3',title));return card;
+  };
+  const machine=group('Станок'), inventory=group('Инструменты и распознавание'), backup=group('Резервная копия');
+  const selector=field(machine,'profile','Профиль станка',ctx.state.profile.id,{choices:[ctx.profiles.find(x=>x.id===ctx.defaultProfile.id)??ctx.defaultProfile,...ctx.profiles.filter(x=>x.id!==ctx.defaultProfile.id)].map(x=>[x.id,x.label])});
   selector.onchange=()=>{ctx.state.profile=ctx.profiles.find(x=>x.id===selector.value)??{...ctx.defaultProfile};ctx.afterChange();void settings()};
-  p.append(el('p',(ctx.state.profile.controller||'Стойка не указана')+' · '+(ctx.state.profile.wcs||'G54')),b('Добавить профиль',()=>profileForm()),b('Задать ограничения профиля',()=>profileForm(ctx.state.profile)),b('Справочник инструментов',catalog),b('База державок',holderCatalog),b('Мой инструмент',()=>ctx.showPersonal(settings)),b('С коробочки',ocr),b('Экспорт JSON',async()=>{
-   const text=await ctx.db.exportJSON();const blob=new Blob([typeof text==='string'?text:JSON.stringify(text)],{type:'application/json'});
+  machine.append(el('p',(ctx.state.profile.controller||'Стойка не указана')+' · '+(ctx.state.profile.wcs||'G54')),
+   b('Добавить профиль',()=>profileForm()),b('Задать ограничения профиля',()=>profileForm(ctx.state.profile)));
+  inventory.append(b('Справочник инструментов',catalog),b('База державок',holderCatalog),b('Мой инструмент',()=>ctx.showPersonal(settings)),b('С коробочки',ocr));
+  backup.append(b('Экспорт JSON',async()=>{
+   const text=await ctx.db.exportJSON(), blob=new Blob([text],{type:'application/json'});
    const u=URL.createObjectURL(blob), a=el('a',null,{href:u,download:'cnc-cutting-calc-backup.json'});a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)
   }));
-  const upload=field(p,'backup','Импорт JSON (добавить новые записи)','',{type:'file',accept:'.json,application/json'});
-  upload.onchange=async()=>{try{const file=upload.files[0];if(!file)return;if(file.size>25*1024*1024)throw new Error('Файл больше 25 МБ.');await ctx.db.importJSON(await file.text());await ctx.sync();error(p,'Резервная копия импортирована.');}catch(e){error(p,e)}};
-  p.append(el('p','Данные и фотографии остаются в браузере. Сделайте резервную копию перед очисткой данных сайта.'));
-  dialog('Настройки',p);
+  const upload=field(backup,'backup','Импорт JSON (добавить новые записи)','',{type:'file',accept:'.json,application/json'});
+  upload.onchange=async()=>{try{const file=upload.files[0];if(!file)return;if(file.size>25*1024*1024)throw new Error('Файл больше 25 МБ.');await ctx.db.importJSON(await file.text());await ctx.sync();error(backup,'Резервная копия импортирована.');}catch(e){error(backup,e)}};
+  backup.append(el('p','Данные и фотографии остаются в браузере. Сделайте резервную копию перед очисткой данных сайта.'));
+  p.append(machine,offlinePanel({canPrepare:true}),inventory,backup);dialog('Настройки',p);
  }
  function profileForm(p){
   const {form,finish}=formFor(p?'Ограничения станка':'Новый профиль',async f=>{
@@ -316,7 +333,7 @@ export function createScreens(ctx){
   };
   cam.onchange=()=>void prepare(cam.files[0],true);pick.onchange=()=>void prepare(pick.files[0],true);rotation.onchange=()=>void prepare(attached);
   const pack=offlinePanel();
-  p.append(status,photoPanel,pack,b('Подготовить OCR офлайн',async()=>{await ctx.prepareOfflineOCR({onProgress:progress});status.textContent='Локальные языковые данные загружены.';pack.querySelector('button')?.click()}),text,b('Разобрать текст',()=>check(ctx.parseLabel(text.value))),notes,b('Проверить поля вручную',()=>{
+  p.append(status,photoPanel,pack,b('Подготовить OCR офлайн',async()=>{try{await ctx.prepareOfflineOCR({onProgress:progress});status.textContent='Пакет OCR полностью загружен.';}catch{status.textContent='Пакет OCR не полностью загружен. Подключитесь к сети и повторите попытку.';}finally{pack.querySelector('button')?.click()}}),text,b('Разобрать текст',()=>check(ctx.parseLabel(text.value))),notes,b('Проверить поля вручную',()=>{
    if(busy)throw new Error('Дождитесь обработки фотографии или вернитесь назад.');
    const r=text.value.trim()?ctx.parseLabel(text.value):parsed;
    const ranges={};

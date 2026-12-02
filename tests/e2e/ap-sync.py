@@ -118,12 +118,13 @@ with sync_playwright() as playwright:
             old = start(browser, url)
             exact(old,'Диаметр D','42,5')
             mode(old,'G97','40')
-            expect(old.get_by_role('button', name='Точный ввод: Ap')).to_have_text('0.30 мм')
+            old_version = json.loads((cfg.baseline/'build-info.json').read_text())['version']
+            expect(old.get_by_role('button', name='Точный ввод: Ap')).to_have_text('0.30 мм' if old_version=='0.2.0-preview.3' else '1.25 мм')
             expect(old.locator('.result-value').nth(2)).to_have_text('2.50')
             save(old,'До исправления')
             old_backup = exported(old)
             old.context.close()
-        report["baseline"] = "Ap 0.30, diameter removal 2.50; saved real legacy record"
+        report["baseline"] = "saved and exported actual older record, diameter removal 2.50"
 
     with serve(cfg.artifact, MOUNT) as url:
         page = start(browser, url)

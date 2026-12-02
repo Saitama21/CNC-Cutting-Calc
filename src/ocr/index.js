@@ -5,6 +5,32 @@ const CORE = 'tesseract-core-lstm.wasm.js';
 const LANGUAGES = Object.freeze(['eng','rus','ukr']);
 export const OCR_ASSETS = Object.freeze([BUNDLE,WORKER,CORE,...LANGUAGES.map(l=>`${l}.traineddata.gz`)].map(p=>new URL(p,ROOT).href));
 export const OCR_CACHE = 'cnc-cutting-calc-ocr-v1';
+// Built from the pinned vendor bundle; keep in sync when that bundle changes.
+const ASSET_HASHES=Object.freeze({
+  "tesseract.min.js": "10fff78484067759c43028a02a72d76d0b90eb17302bb23b58a9ec5410bc928b",
+  "worker.min.js": "38645599043239c0eb6db08a6504a92dcdc292200535f3e9339cd77c4443b842",
+  "tesseract-core-lstm.wasm.js": "775a35df6f2ae100e02609443e6bd5cafcd07983dd6175454ca4a432a7730687",
+  "eng.traineddata.gz": "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91",
+  "rus.traineddata.gz": "f51f5edc992249ff9b70a227b22f242dfa47b2b1bbc7ae0ea74908640c101f6a",
+  "ukr.traineddata.gz": "ea2789a0ad99ff84bfd252a7410a1e8661a7bc5acaa41573d23b54b71446aa4c"
+});
+async function validOCRResponse(url,response){
+  if(!response?.ok||response.type==='opaque'||!globalThis.crypto?.subtle)return false;
+  const expected=ASSET_HASHES[decodeURIComponent(new URL(url).pathname.split('/').pop())];
+  if(!expected)return false;
+  try {
+    const digest=await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer());
+    return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('')===expected;
+  }catch{return false;}
+}
+export async function cachedOCRAssets(cacheStorage=globalThis.caches){
+  if(!cacheStorage)return [];
+  const valid=await Promise.all(OCR_ASSETS.map(async url=>{
+    const r=await cacheStorage.match(url,{cacheName:OCR_CACHE}).catch(()=>null);
+    return await validOCRResponse(url,r)?url:null;
+  }));
+  return valid.filter(Boolean);
+}
 const LOAD_TIMEOUT = 45000;
 const OCR_TIMEOUT = 120000;
 const MAX_INPUT = 25 * 1024 * 1024;
@@ -154,12 +180,13 @@ export function prepareOfflineOCR({onProgress=()=>{}}={}) {
   if (!packPromise) packPromise=(async()=>{
     const cache=await caches.open(OCR_CACHE);
     for(const [index,url] of OCR_ASSETS.entries()){
-      if(!await cache.match(url)){
+      if(!await validOCRResponse(url,await cache.match(url))){
+        await cache.delete(url);
         const controller=new AbortController();
         const stop=setTimeout(()=>controller.abort(),LOAD_TIMEOUT);
         try {
-          const response=await fetch(url,{signal:controller.signal,redirect:'error'});
-          if(!response.ok || response.type==='opaque' || /^text\/html/i.test(response.headers.get('content-type') || '')) throw new Error('Не удалось загрузить пакет OCR. Проверьте соединение или заполните форму вручную.');
+          const response=await fetch(url,{signal:controller.signal,redirect:'error',cache:'reload'});
+          if(!await validOCRResponse(url,response)) throw new Error('Не удалось загрузить пакет OCR. Проверьте соединение или заполните форму вручную.');
           await cache.put(url,response);
         } finally {clearTimeout(stop);}
       }

@@ -1,4 +1,4 @@
-import {OCR_ASSETS, OCR_CACHE} from './ocr/index.js';
+import {OCR_ASSETS, cachedOCRAssets} from './ocr/index.js';
 
 function askController(controller, timeout=1500){
   if(!controller||typeof MessageChannel!=='function')return Promise.resolve(null);
@@ -16,7 +16,7 @@ export async function offlineReadiness({worker=globalThis.navigator?.serviceWork
   if(!worker||!cacheStorage)return {core:'unavailable',ocr:'unavailable'};
   const [core,ocr]=await Promise.all([
     askController(worker.controller).then(value=>value?.state??(worker.controller?'unknown':'pending')),
-    Promise.all(OCR_ASSETS.map(url=>cacheStorage.match(url,{cacheName:OCR_CACHE}).catch(()=>null))).then(rows=>rows.every(r=>r?.ok)?'ready':'missing')
+    cachedOCRAssets(cacheStorage)
   ]);
-  return {core,ocr};
+  return {core,ocr:ocr.length===OCR_ASSETS.length?'ready':'missing',ocrCached:ocr.length,ocrTotal:OCR_ASSETS.length};
 }

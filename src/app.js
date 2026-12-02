@@ -61,7 +61,19 @@ function calcInput(){
   const profile={...state.profile};if(profile.id===defaultProfile.id)profile.mainRpm=Number.isFinite(profile.mainRpm)?Math.min(profile.mainRpm,defaultProfile.mainRpm):defaultProfile.mainRpm;
  return {...state,profile,ranges:ranges(), ...(incompatible?{compatible:false}:{})};
 }
-function dialog(title,body){$('dialog-title').textContent=title;$('dialog-body').replaceChildren(body);$('dialog-body').scrollTop=0;if(!$('dialog').open)$('dialog').showModal()}
+function fitDialog(){
+ const v=window.visualViewport,d=$('dialog');
+ if(!v||!d.open)return;
+ const top=Math.max(0,v.offsetTop), bottom=Math.max(0,window.innerHeight-top-v.height);
+ d.style.setProperty('--dialog-top',top+'px');d.style.setProperty('--dialog-bottom',bottom+'px');d.style.setProperty('--dialog-height',v.height+'px');
+ const active=document.activeElement, content=$('dialog-body');
+ if(!active?.matches('input, textarea, select')||!content.contains(active))return;
+ const field=active.getBoundingClientRect(),body=content.getBoundingClientRect();
+ if(field.top<body.top||field.bottom>body.bottom)active.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+window.visualViewport?.addEventListener('resize',fitDialog);
+window.visualViewport?.addEventListener('scroll',fitDialog);
+function dialog(title,body){$('dialog-title').textContent=title;$('dialog-body').replaceChildren(body);$('dialog-body').scrollTop=0;if(!$('dialog').open)$('dialog').showModal();fitDialog()}
 function showHelp(key){const h=helpContent(key,state);dialog(h.title,h.content)}
 function svg(paths){const ns='http://www.w3.org/2000/svg',icon=document.createElementNS(ns,'svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');for(const [d,attrs] of paths){const p=document.createElementNS(ns,'path');p.setAttribute('d',d);for(const [k,v] of Object.entries(attrs??{}))p.setAttribute(k,v);icon.append(p)}return icon}
 function info(key,label){const x=el('button',null,{class:'info',type:'button','aria-label':'Справка: '+label});x.append(svg([['M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 1 0 0-18.4Z M12 11v5.5 M12 7.5v.25']]));x.onclick=()=>showHelp(key);return x}
@@ -75,8 +87,8 @@ function renderSelectors(){
  setSelect($('material'),materials,state.material);
  setSelect($('operation'),operations,state.operation);
  const operationName=op().id==='turn-rough'?'Наружное точение':op().label;
- $('material-caption').textContent=material().label;
- $('operation-caption').textContent=operationName;
+ $('material-caption').textContent=material().label;$('material').title=material().label;
+ $('operation-caption').textContent=operationName;$('operation').title=op().label;
  $('operation').parentElement.dataset.operation=op().id;
 }
 function usedFields(){
@@ -243,7 +255,7 @@ selector=createToolSelector({el,dialog,operations,selected:()=>state.tool,canSel
 $('close-dialog').addEventListener('click',()=>$('dialog').close());
 $('dialog').addEventListener('click',e=>{if(e.target===$('dialog'))$('dialog').close()});
 $('tool').onclick=()=>void selector.open().catch(storageError);
-$('material').onchange=()=>{state.material=$('material').value;renderFields();refresh(true)};
+$('material').onchange=()=>{state.material=$('material').value;renderSelectors();renderFields();refresh(true)};
 $('operation').onchange=()=>{state.operation=$('operation').value; if(!op().css&&state.mode==='G96')state.mode='G97';const previous=state.feedMode;state.feedMode=op().id==='mill'?'G94':'G95';if(previous==='G94'&&state.feedMode==='G95')state.feed=op().family==='threading'?defaults.feed:null; state.rpmInput=null;state.endDiameter=null;state.preDiameter=null;state.length=null;if(!canSelect(tool()))state.tool='manual'; renderSelectors();renderFields();refresh(true)};
 $('menu').onclick=()=>{const panel=el('div',null,{class:'dialog-stack dialog-menu'});for(const [label,action] of [['Подобрать пластину',()=>selector.open()],['Мой инструмент',()=>library.open()],['Сохранённые режимы',()=>screens.saved()],['Настройки',()=>screens.settings()],['Расчёт и допущения',()=>showNotices()]]){const button=el('button',label,{type:'button'});button.onclick=()=>void Promise.resolve().then(action).catch(storageError);panel.append(button);}dialog('Меню',panel);};
 $('toggle-mode').onclick=()=>screens.modes();

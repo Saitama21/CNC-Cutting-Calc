@@ -44,6 +44,10 @@ with sync_playwright() as p:
         # A normal open or reload performs the byte-for-byte SW update check.
         page.reload()
         page.evaluate("""async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update()}""")
+        page.wait_for_function("""async()=>{const r=await navigator.serviceWorker.getRegistration();return r && (r.waiting || !r.installing)}""")
+        page.close()
+        page=ctx.new_page()
+        page.goto(url)
         page.wait_for_function("""async(old)=>{const controller=navigator.serviceWorker.controller;if(!controller)return false;
           const {port1,port2}=new MessageChannel();return new Promise(resolve=>{let timer=setTimeout(()=>{port1.close();resolve(false)},350);
           port1.onmessage=e=>{clearTimeout(timer);port1.close();resolve(typeof e.data==='string' && e.data.length>0 && !old.endsWith(':'+e.data))};

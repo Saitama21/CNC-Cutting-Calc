@@ -9,7 +9,7 @@ with sync_playwright() as p:
     page=ctx.new_page();page.goto(url);page.wait_for_function('() => Boolean(navigator.serviceWorker.controller)')
     page.locator('#settings').click()
     section=page.get_by_role('region',name='Автономный режим')
-    expect(section).to_contain_text('Калькулятор: готово без сети. OCR: пакет не загружен полностью.')
+    expect(section).to_contain_text('Калькулятор: готово без сети. OCR: пакет не загружен полностью (0 из 6).')
     page.get_by_role('button',name='С коробочки').click()
     page.get_by_role('button',name='Подготовить OCR офлайн').click()
     expect(section).to_contain_text('Калькулятор: готово без сети. OCR: готово без сети.',timeout=45000)

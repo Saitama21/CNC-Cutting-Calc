@@ -10,8 +10,8 @@ async function scan(folder) {
   }
 }
 for(const folder of ['src','data','public']) await scan(folder);
-const digest=createHash('sha256');
-for(const f of asset.sort()){digest.update(f).update('\0').update(await readFile(f)).update('\0');}
+const digest=createHash('sha256'), integrity={};
+for(const f of asset.sort()){const bytes=await readFile(f);digest.update(f).update('\0').update(bytes).update('\0');integrity['./'+f]=createHash('sha256').update(bytes).digest('hex');}
 const version=digest.digest('hex').slice(0,20);
-await writeFile('offline-assets.js','self.CNC_ASSET_VERSION='+JSON.stringify(version)+';\nself.CNC_ASSETS='+JSON.stringify(asset.map(p=>'./'+p))+';\n');
+await writeFile('offline-assets.js','self.CNC_ASSET_VERSION='+JSON.stringify(version)+';\nself.CNC_ASSETS='+JSON.stringify(asset.map(p=>'./'+p))+';\nself.CNC_ASSET_INTEGRITY='+JSON.stringify(integrity)+';\n');
 console.log('Offline asset set',version,asset.length);

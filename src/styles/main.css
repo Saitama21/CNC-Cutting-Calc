@@ -324,7 +324,7 @@ body { background: linear-gradient(117deg,#ebedee,#e8ebee 48%,#e4e7ea); }
   gap: clamp(11px,1.77dvh,15px);
   padding: clamp(15px,2.24dvh,19px) var(--gutter) 0;
 }
-.selectors { grid-template-columns: minmax(0,1.45fr) minmax(0,1fr) minmax(0,1.44fr); gap: clamp(5px,1.69vw,9px); }
+.selectors { grid-template-columns: minmax(0,1.34fr) minmax(0,1.08fr) minmax(0,1.50fr); gap: clamp(5px,1.69vw,9px); }
 .selectors .selector-card {
   position: relative;
   display: flex;
@@ -334,7 +334,7 @@ body { background: linear-gradient(117deg,#ebedee,#e8ebee 48%,#e4e7ea); }
   min-width: 0;
   width: 100%;
   min-height: clamp(43px,5.75dvh,49px);
-  padding: 4px 19px 4px 8px;
+  padding: 4px 22px 4px 8px;
   gap: 2px;
   text-align: start;
   color: var(--text);
@@ -346,7 +346,7 @@ body { background: linear-gradient(117deg,#ebedee,#e8ebee 48%,#e4e7ea); }
   overflow: visible;
 }
 .selector-label { color: #43464b; font-size: clamp(10px,2.82vw,13px); font-weight: 530; line-height: 1.08; }
-.selector-value { display: block; min-width: 0; font-size: clamp(12px,3.50vw,15.5px); font-weight: 700; line-height: 1.05; letter-spacing: -.031em; overflow-wrap: anywhere; }
+.selector-value { display: block; inline-size: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: clamp(12px,3.50vw,15.5px); font-weight: 700; line-height: 1.14; letter-spacing: -.031em; }
 #tool .selector-value { letter-spacing: -.035em; }
 .selector-card::after { content:""; position: absolute; right: 9px; top: 66%; width: 6px; height: 6px; border-right: 1.8px solid currentColor; border-bottom: 1.8px solid currentColor; translate: 0 -65%; transform: rotate(45deg); pointer-events: none; }
 .selector-native select { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; font-size: 16px; }
@@ -426,12 +426,8 @@ input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top:
 .calculator { gap:clamp(10px,1.72dvh,14.75px); }
 .results { row-gap:clamp(6px,.92dvh,8px); }
 .selectors #tool { background: linear-gradient(147deg,#f9f9fa,#f0f1f3); border-radius: 9px; }
-.selector-native[data-operation="turn-rough"] #operation-caption {
-  inline-size: calc(100% / .92); transform:scaleX(.92); transform-origin:left center;
-}
 .field-value { min-width: 30%; }
 .selector-value { font-weight: 710; }
-.selector-native[data-operation="turn-rough"] #operation-caption { white-space: nowrap; }
 /* WebKit propagates native option widths despite an opacity:0 select; keep its
    non-visible renderer in the control, not by masking document overflow. */
 .selectors .selector-native { overflow: clip; }
@@ -441,3 +437,17 @@ input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top:
 .field:has(.ap-source:not([hidden])) input[type=range] { opacity: .58; }
 .field:has(.ap-source:not([hidden])) .field-value { opacity: 1; color: #333a42; }
 .field-error { color: #9c241d; font-size: 0.86rem; line-height: 1.25; }
+
+/* The viewport constraint is modal-only; never use it to position the Dock. */
+dialog[open] { position: fixed; inset: var(--dialog-top, 0px) 0 var(--dialog-bottom, 0px); max-height: min(88dvh, calc(var(--dialog-height, 100dvh) - 24px)); }
+.dialog-body { min-inline-size: 0; overflow-wrap: break-word; }
+.dialog-body :is(button, select, input, textarea) { max-inline-size: 100%; }
+.settings-panel, .settings-group { display: grid; min-inline-size: 0; gap: 10px; }
+.settings-group { background: #f0f2f4; border: 1px solid #d4d8dd; border-radius: 11px; padding: 12px; }
+.settings-group h3, .settings-group p, .settings-panel > p { margin: 0; }
+.settings-group h3 { font-size: 15px; line-height: 1.25; }
+.settings-group > button, .settings-group > label > select, .offline-actions > button { inline-size: 100%; min-height: 44px; }
+.settings-group > button, .offline-actions > button { text-align: start; white-space: normal; }
+.settings-group .dialog-label { display: grid; gap: 6px; }
+.offline-actions { display: grid; gap: 8px; }
+.settings-group [data-cache-tip]:empty { display: none; }

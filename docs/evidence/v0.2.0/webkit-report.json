@@ -1,0 +1,17 @@
+{
+  "selector_cases": 164,
+  "dialogs": "settings + tool picker + exact entry; layout and scroll at 425 px available height; keyboard simulated only",
+  "mixed_build": "old worker retained when candidate CSS was served from the previous release",
+  "persistent_upgrade": "repeatable full browser-profile restart; 6 IndexedDB stores and all seeded IDs/photos retained",
+  "partial_ocr": "1/6 with corrupt cache detected; downloaded exactly 5 and checked all six SHA-256s",
+  "cold_offline": "browser fully closed and restarted; network probe 503, recalculation, saved mode, and readiness verified",
+  "actual_offline_recognition": {
+    "marking": "TNMG160404-GF",
+    "grade": "PT8020A",
+    "ap": [
+      0.15,
+      1.5
+    ],
+    "confirm": true
+  }
+}

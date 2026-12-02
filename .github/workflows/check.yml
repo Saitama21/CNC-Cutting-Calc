@@ -1,0 +1,37 @@
+name: CNC Cutting Calc checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, design/industrial]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cnc-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run check
+      - run: git diff --exit-code -- offline-assets.js
+      - run: node src/ocr/vendor.mjs
+      - name: Smoke test the HTTP entry point
+        run: |
+          set -euo pipefail
+          npm start > "$RUNNER_TEMP/cnc-server.log" 2>&1 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          base=http://127.0.0.1:4173
+          curl --retry 12 --retry-connrefused --retry-delay 1 --fail --silent --show-error "$base/health" |
+            node --input-type=module -e 'import {readFileSync} from "node:fs"; const app=JSON.parse(readFileSync(0)); const pkg=JSON.parse(readFileSync("package.json")); if(app.app!==pkg.name||app.version!==pkg.version)process.exit(1);'
+          for path in / /manifest.webmanifest /sw.js /offline-assets.js /vendor/ocr/eng.traineddata.gz /vendor/ocr/rus.traineddata.gz /vendor/ocr/ukr.traineddata.gz; do
+            curl --fail --silent --show-error --output /dev/null "$base$path"
+          done

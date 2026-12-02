@@ -1,0 +1,92 @@
+name: CNC Cutting Calc Pages
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, design/industrial]
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: 'Exact SHA to publish: design/industrial for test, main for accepted production. Empty builds only.'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check approval marker matches the stable version
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release CNC Cutting Calc v0.2.0') }}
+        run: node -e "if (require('./package.json').version !== '0.2.0') process.exit(1)"
+      - name: Verify, populate pinned OCR and package
+        run: |
+          npm run check
+          git diff --exit-code -- offline-assets.js
+          node src/ocr/vendor.mjs
+          CNC_BUILD_SHA="$GITHUB_SHA" node scripts/build-pages.mjs dist-pages
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist-pages
+  publish:
+    # A normal push/PR only builds. The exact marker is the deliberate one-off
+    # test bootstrap while the workflow is not on the default branch.
+    # Stable v0.2.0 has a one-off, owner-approved main merge marker.
+    # Later production updates require the existing exact-SHA manual gate.
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/design/industrial') &&
+        inputs.approved_sha == github.sha) ||
+      (github.event_name == 'push' &&
+        github.ref == 'refs/heads/design/industrial' &&
+        startsWith(github.event.head_commit.message, 'Pages test: publish audited mobile preview')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        startsWith(github.event.head_commit.message, 'Release CNC Cutting Calc v0.2.0'))
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: cnc-cutting-calc-pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy selected SHA to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  stable-release:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      startsWith(github.event.head_commit.message, 'Release CNC Cutting Calc v0.2.0')
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release for the deployed main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.2.0
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+            test "$actual" = "$GITHUB_SHA"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title 'CNC Cutting Calc v0.2.0' \
+              --notes 'Исправлены мобильные селекторы и настройки, синхронизация Ap и проверка комплектности офлайн-кеша. [Приложение](https://saitama21.github.io/CNC-Cutting-Calc/). [Проверки и скриншоты](https://github.com/Saitama21/CNC-Cutting-Calc/issues/4).'
+          fi

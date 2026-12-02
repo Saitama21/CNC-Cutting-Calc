@@ -1,0 +1,67 @@
+{
+  "baseline": "saved and exported actual older record, diameter removal 2.50",
+  "1": "1.25 / 2.50 in G97 and G96; invalid input rejected; copy uses 1.25",
+  "2": "clear restores 0.30 / 0.60 and both controls; verified manual edit and copy",
+  "3": "saved record restored after reload; clearing restored its own 0.30, not the newer 0.35; actual legacy export/import also passed",
+  "4": "boring 20 to 23 gives 1.50 / 3.00; wrong direction rejected",
+  "5": {
+    "derived": {
+      "AP": {
+        "x": 266.40625,
+        "y": 412.125,
+        "width": 104.84375,
+        "height": 28
+      },
+      "slider": {
+        "x": 24.75,
+        "y": 444.125,
+        "width": 343.5,
+        "height": 21
+      },
+      "copy": {
+        "x": 25.5,
+        "y": 784,
+        "width": 173.109375,
+        "height": 48
+      },
+      "G97/G96": {
+        "x": 205.609375,
+        "y": 784,
+        "width": 161.78125,
+        "height": 48
+      },
+      "label": {
+        "x": 71.9375,
+        "y": 418.703125,
+        "width": 153.125,
+        "height": 14.828125
+      }
+    },
+    "manual": {
+      "AP": {
+        "x": 266.40625,
+        "y": 412.125,
+        "width": 104.84375,
+        "height": 28
+      },
+      "slider": {
+        "x": 24.75,
+        "y": 444.125,
+        "width": 343.5,
+        "height": 21
+      },
+      "copy": {
+        "x": 25.5,
+        "y": 784,
+        "width": 173.109375,
+        "height": 48
+      },
+      "G97/G96": {
+        "x": 205.609375,
+        "y": 784,
+        "width": 161.78125,
+        "height": 48
+      }
+    }
+  }
+}

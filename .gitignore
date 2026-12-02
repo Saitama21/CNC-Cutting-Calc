@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+__pycache__/
+playwright-report/
+test-results/
+/vendor/ocr/
+
+/dist-pages/
+/dist-pages.building/

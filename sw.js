@@ -10,9 +10,12 @@ self.addEventListener('install',e=>e.waitUntil((async()=>{
   await self.skipWaiting();
 })()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
-  for(const k of await caches.keys()) if(k.startsWith(prefix)&&k!==cacheName) await caches.delete(k);
   await self.clients.claim();
+  for(const k of await caches.keys()) if(k.startsWith(prefix)&&k!==cacheName) await caches.delete(k);
 })()));
+self.addEventListener('message',e=>{
+  if(e.data==='cnc-build-version')e.ports[0]?.postMessage(self.CNC_ASSET_VERSION);
+});
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET'||u.origin!==scope.origin||!u.pathname.startsWith(scope.pathname))return;
@@ -22,8 +25,7 @@ self.addEventListener('fetch',e=>{
   }
   if(!navigation&&!allow.has(u.href))return;
   e.respondWith((async()=>{
-    const c=await caches.open(cacheName);
-    const cached=await c.match(navigation?asUrl('./index.html'):u.href);
+    const cached=await caches.match(navigation?asUrl('./index.html'):u.href,{cacheName});
     return cached||fetch(e.request);
   })());
 });

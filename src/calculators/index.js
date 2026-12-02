@@ -11,6 +11,29 @@ const numeric = raw => {
 const absent = raw => raw===null||raw===undefined||(typeof raw==="string"&&!raw.trim());
 const card=(label,value,unit)=>({label,value,unit});
 const capLabels = {mainRpm:"основной шпиндель",liveRpm:"приводной инструмент",holdingRpm:"закрепление",chuckRpm:"патрон",userRpm:"пользовательский предел",rpmLimit:"введённое ограничение"};
+const derivedApFamily = op => op?.family==="turning"||op?.family==="boring";
+const usesEndDiameter = op => derivedApFamily(op)||op?.id==="facing"||op?.id==="parting";
+const diameterLimit = (profile,op,spindle) => profile?.operationMaxDiameters?.[op.id] ??
+  (spindle==="live"?profile?.maxLiveToolDiameter:profile?.maxWorkpieceDiameter) ?? profile?.diameterMax;
+
+// Geometry is independent of spindle mode, feed, and tool-range warnings.
+export function resolveEndDiameter(input={}) {
+  const {operation,diameter:rawDiameter,endDiameter:rawEnd,profile,spindle}=input;
+  const op=operations.find(x=>x.id===operation);
+  const manual={endDiameter:null,ap:null,error:null};
+  if(!usesEndDiameter(op)||absent(rawEnd))return manual;
+  const diameter=numeric(rawDiameter), endDiameter=numeric(rawEnd);
+  const invalid=error=>({...manual,error});
+  if(!Number.isFinite(endDiameter)||endDiameter<0)return invalid("Конечный диаметр: нужно неотрицательное число.");
+  if(!Number.isFinite(diameter)||diameter<=0)return invalid("Сначала укажите положительный начальный диаметр.");
+  const ap=op.family==="turning"?externalDepth(diameter,endDiameter):op.family==="boring"?internalDepth(diameter,endDiameter):null;
+  if(op.family==="turning"&&(endDiameter<=0||ap<=0))return invalid("При наружном точении конечный диаметр должен быть положительным и меньше начального.");
+  if(op.family==="boring"&&ap<=0)return invalid("При расточке конечный диаметр должен быть больше начального.");
+  if(!derivedApFamily(op)&&endDiameter>=diameter)return invalid("Конечный диаметр должен быть меньше начального.");
+  const max=numeric(diameterLimit(profile,op,spindle??op.spindle));
+  if(max>0&&endDiameter>max)return invalid("Конечный диаметр больше заданного предела профиля.");
+  return {endDiameter,ap,error:null};
+}
 export function calculate(input={}) {
   const q={...defaults,...input}; const warnings=[],errors=[],cards=[];
   const fail=()=>({ok:false,errors,warnings,cards});
@@ -26,7 +49,7 @@ export function calculate(input={}) {
   if(q.mode==="G96"&&q.feedMode!=="G95")errors.push("На SINUMERIK обычный G96 включает G95. Для постоянной минутной подачи выбери G97/G94.");
   if(op.family==="threading"&&q.feedMode!=="G95")errors.push("Резьба требует синхронизации по ходу резьбы, а не произвольной минутной подачи.");
   const synchronized=op.family==="threading", milling=op.family==="milling";
-  let diameter=numeric(q.diameter), vc=numeric(q.vc), feed=numeric(q.feed), ap=numeric(q.ap), endDiameter=numeric(q.endDiameter),
+  let diameter=numeric(q.diameter), vc=numeric(q.vc), feed=numeric(q.feed), ap=numeric(q.ap),
     teeth=numeric(q.teeth),fz=numeric(q.fz),pitch=numeric(q.pitch),starts=numeric(q.starts),length=numeric(q.length),preDiameter=numeric(q.preDiameter);
   const manualRpm=q.mode==="G97"&&!absent(q.rpmInput), rpmInput=numeric(q.rpmInput);
   const ae=milling&&!absent(q.ae)?numeric(q.ae):null;
@@ -47,27 +70,16 @@ export function calculate(input={}) {
   if(!absent(q.preDiameter)&&(op.id==="drill-enlarge"||op.id==="ream")){
     if(check(preDiameter,"Диаметр предварительного отверстия")&&preDiameter>=diameter)errors.push("Предварительное отверстие должно быть меньше диаметра инструмента.");
   } else preDiameter=NaN;
-  const useEnd=["turning","boring","facing"].includes(op.family)||op.id==="parting";
-  if(useEnd&&!absent(q.endDiameter))check(endDiameter,"Конечный диаметр",0,true);
-  const ends=useEnd&&!absent(q.endDiameter)&&Number.isFinite(endDiameter);
-  if(op.family==="turning"&&ends&&dOk){
-    const derived=externalDepth(diameter,endDiameter);
-    if(endDiameter<=0||derived<=0)errors.push("При наружном точении конечный диаметр должен быть положительным и меньше начального.");
-    else ap=derived;
-  }
-  if(op.family==="boring"&&ends&&dOk){
-    const derived=internalDepth(diameter,endDiameter);
-    if(derived<=0)errors.push("При расточке конечный диаметр должен быть больше начального.");
-    else ap=derived;
-  }
+  const end=resolveEndDiameter(q), endDiameter=end.endDiameter, ends=endDiameter!==null;
+  if(end.error)errors.push(end.error);
+  if(end.ap!==null)ap=end.ap;
   if(op.fields.includes("ap"))check(ap,"Глубина резания");
   if((op.family==="turning"||op.id==="groove-external")&&dOk&&Number.isFinite(ap)&&ap>=diameter/2)errors.push("Радиальная глубина должна быть меньше радиуса. Для прохода до оси используется отрезание.");
-  if((op.id==="facing"||op.id==="parting")&&ends&&dOk&&endDiameter>=diameter)errors.push("Конечный диаметр должен быть меньше начального.");
   const explicitProfile=q.profile;
   if(!explicitProfile||typeof explicitProfile!=="object"||Array.isArray(explicitProfile))errors.push("Не выбран профиль станка.");
   const p=explicitProfile&&typeof explicitProfile==="object"?explicitProfile:{};
   if(spindle==="live"&&p.liveTool===false)errors.push("Приводной инструмент отключён в профиле.");
-  const maxD = p.operationMaxDiameters?.[op.id] ?? (spindle==="live"?p.maxLiveToolDiameter:p.maxWorkpieceDiameter) ?? p.diameterMax;
+  const maxD = diameterLimit(p,op,spindle);
   const maxCutDiameter=Math.max(diameter,ends?endDiameter:diameter,op.id==="groove-internal"?diameter+2*ap:diameter);
   if(!absent(maxD)){const bound=numeric(maxD);if(check(bound,"Предел диаметра в профиле")&&maxCutDiameter>bound)errors.push("Диаметр больше заданного предела профиля.");}
 
@@ -119,7 +131,7 @@ export function calculate(input={}) {
       if(rangeStatus==="unknown")rangeStatus="within";
       // A depth derived from two diameters inherits their subtraction error.
       // Keep full precision in the result; allow that error only in this comparison.
-      const scale=key==="ap"&&ends&&["turning","boring"].includes(op.family)?Math.max(diameter,endDiameter):0;
+      const scale=key==="ap"&&end.ap!==null?Math.max(diameter,endDiameter):0;
       const tolerance=Number.EPSILON*4*Math.max(Math.abs(value),...bounds,scale);
       if(value<bounds[0]-tolerance||value>bounds[1]+tolerance)out.push(label);
       else if(key==="vc"&&theoreticalRpm>cap&&effectiveVc<bounds[0]-tolerance)out.push("фактическая Vc при ограничении");
@@ -135,5 +147,5 @@ export function calculate(input={}) {
   cards.push(card(q.mode==="G96"?"Скорость резания S":"Обороты шпинделя S",s,q.mode==="G96"?"м/мин":"об/мин"),
     card("Подача F",f,fUnit),geometry,card("Минутная подача",feedPerMinute,"мм/мин"));
   return {ok:true,errors,warnings,cards,operation:op.id,mode:q.mode,feedMode:q.feedMode,spindle,rpm,theoreticalRpm,referenceDiameter:vDiameter,effectiveVc,
-    programmedRpm:q.mode==="G97"&&programmedRpm>=1?programmedRpm:null,rpmCap:Number.isFinite(cap)?cap:null,feedPerMinute,feedPerRev,feedPerTooth,lead,ap:op.fields.includes("ap")?ap:null,ae,timeMinutes,rangeStatus};
+    programmedRpm:q.mode==="G97"&&programmedRpm>=1?programmedRpm:null,rpmCap:Number.isFinite(cap)?cap:null,feedPerMinute,feedPerRev,feedPerTooth,lead,ap:op.fields.includes("ap")?ap:null,apFromEndDiameter:end.ap!==null,ae,timeMinutes,rangeStatus};
 }

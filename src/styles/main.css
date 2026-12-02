@@ -435,3 +435,9 @@ input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top:
 /* WebKit propagates native option widths despite an opacity:0 select; keep its
    non-visible renderer in the control, not by masking document overflow. */
 .selectors .selector-native { overflow: clip; }
+
+/* Derived Ap uses the existing field row and leaves the Dock unchanged. */
+.ap-source { min-width: 0; color: #47505a; font-size: clamp(11px, 3.4vw, 14px); font-weight: 580; letter-spacing: normal; }
+.field:has(.ap-source:not([hidden])) input[type=range] { opacity: .58; }
+.field:has(.ap-source:not([hidden])) .field-value { opacity: 1; color: #333a42; }
+.field-error { color: #9c241d; font-size: 0.86rem; line-height: 1.25; }

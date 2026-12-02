@@ -35,22 +35,26 @@ export function createScreens(ctx){
   const l=field(p,'limit','Предел G96, об/мин',ctx.state.rpmLimit,{inputmode:'numeric'});
   const label=l.parentElement;
   const rpm=field(p,'rpmInput','Заданные S для G97, об/мин (необязательно)',ctx.state.rpmInput,{inputmode:'decimal'});
-  if(['turning','boring'].includes(o.family))field(p,'endDiameter','Конечный диаметр, мм (необязательно, пересчитывает Ap)',ctx.state.endDiameter,{inputmode:'decimal'});
+  const end=['turning','boring'].includes(o.family)?field(p,'endDiameter','Конечный диаметр, мм (необязательно, пересчитывает Ap)',ctx.state.endDiameter,{inputmode:'decimal'}):null;
+  const endError=end?el('small','',{class:'field-error',role:'alert',id:'mode-end-diameter-error',hidden:''}):null;
+  if(end){end.setAttribute('aria-describedby',endError.id);end.parentElement.append(endError);end.oninput=()=>{endError.hidden=true;endError.textContent='';end.removeAttribute('aria-invalid')};}
   if(!o.fields.includes('length')&&!['facing','parting'].includes(o.id))field(p,'length','Длина рабочего прохода, мм (необязательно)',ctx.state.length,{inputmode:'decimal'});
   const update=()=>{label.hidden=g.value!=='G96';rpm.parentElement.hidden=g.value!=='G97';f.disabled=g.value==='G96'||sync||o?.id==='mill';if(g.value==='G96')f.value='G95'};
   g.onchange=update;update();
   p.append(el('p','Ограничение G96 обязательно. В Siemens обычный G96 выбирает подачу на оборот.'),b('Применить',()=>{
    const limit=number(l.value);
    if(g.value==='G96'&&(!Number.isInteger(limit)||limit<=0))throw new Error('Укажите положительное целое ограничение оборотов.');
-   const previous=ctx.state.feedMode;
-   if(previous!==f.value&&o?.id!=='mill'&&!sync){
-    const last=ctx.result;
-    ctx.state.feed=f.value==='G94'?(last?.ok?last.feedPerMinute:null):(last?.ok?last.feedPerRev:null);
+   if(end){
+    const message=ctx.validateEndDiameter(end.value);
+    if(message){endError.hidden=false;endError.textContent=message;end.setAttribute('aria-invalid','true');end.focus();return;}
    }
-   const v=p.querySelector('[name=length]');if(v){const value=number(v.value);if(v.value.trim()&&!(value>0))throw new Error('Длина рабочего прохода должна быть положительной.');ctx.state.length=value;}
+   const v=p.querySelector('[name=length]'), length=v?number(v.value):ctx.state.length;
+   if(v?.value.trim()&&!(length>0))throw new Error('Длина рабочего прохода должна быть положительной.');
    const direct=g.value==='G97'?n(p,'rpmInput'):null;if(direct!==null&&!(direct>=1))throw new Error('Обороты S должны быть не меньше 1 об/мин.');
-   const end=p.querySelector('[name=endDiameter]');if(end)ctx.state.endDiameter=n(p,'endDiameter');
-   ctx.state.rpmInput=direct;ctx.state.feedMode=f.value;ctx.state.mode=g.value;ctx.state.rpmLimit=g.value==='G96'?limit:null;
+   const feed=ctx.state.feedMode!==f.value&&o?.id!=='mill'&&!sync?
+    (ctx.result?.ok?(f.value==='G94'?ctx.result.feedPerMinute:ctx.result.feedPerRev):null):ctx.state.feed;
+   Object.assign(ctx.state,{feed,length,endDiameter:end?number(end.value):ctx.state.endDiameter,rpmInput:direct,
+    feedMode:f.value,mode:g.value,rpmLimit:g.value==='G96'?limit:null});
    ctx.afterChange();document.getElementById('dialog').close();
   }));
   dialog('Шпиндель и подача',p);

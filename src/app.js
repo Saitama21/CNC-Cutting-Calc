@@ -1,4 +1,4 @@
-import { operations, fieldMeta, defaults, calculate } from './calculators/index.js';
+import { operations, fieldMeta, defaults, calculate, resolveEndDiameter } from './calculators/index.js';
 import { materials, tools } from '../data/catalog.js';
 import { recommendationFor, matchesOperation } from '../data/selector.js';
 import { createToolSelector } from './screens/selector.js';
@@ -97,11 +97,16 @@ function limits(key){
  return key==='feed'&&state.feedMode==='G94'?{min:1,max:1500,step:1,unit}:{min:bound?.[0]??m.min??1,max:bound?.[1]??m.max??1000,step:m.step??1,unit};
 }
 function exactField(key){
+ if(key==='ap'&&resolveEndDiameter(calcInput()).ap!==null)return;
  const current=nodes[key]?.display,title=fieldLabel[key]??fieldMeta[key]?.label??key;
  const form=el('form',null,{class:'dialog-stack'}),label=el('label',title+' '+(limits(key).unit||'')),input=el('input',null,{type:'text',inputmode:'decimal',value:state[key]??'',autocomplete:'off'});
- const msg=el('p','',{role:'alert'}), save=el('button','Применить',{type:'submit'});
- label.append(input);form.append(label,msg,save);
- form.onsubmit=e=>{e.preventDefault();const n=number(input.value);if(n===null&&input.value.trim()){msg.textContent='Введите число с точкой или запятой.';return}state[key]=n;renderFields();refresh(true);$('dialog').close();(nodes[key]?.display??current)?.focus()};
+ const msg=el('p','',{role:'alert',id:'exact-field-error'}), save=el('button','Применить',{type:'submit'});
+ input.setAttribute('aria-describedby','exact-field-error');label.append(input);form.append(label,msg,save);
+ form.onsubmit=e=>{e.preventDefault();const n=number(input.value);
+  const message=key==='endDiameter'?resolveEndDiameter({...calcInput(),endDiameter:input.value}).error:
+   n===null&&input.value.trim()?'Введите число с точкой или запятой.':null;
+  if(message){msg.textContent=message;input.setAttribute('aria-invalid','true');input.focus();return}
+  state[key]=n;renderFields();refresh(true);$('dialog').close();(nodes[key]?.display??current)?.focus()};
  dialog('Точное значение',form);input.focus();input.select();
 }
 function renderFields(){
@@ -123,10 +128,30 @@ function buildField(key,container){
  for(const n of span>0&&mid>m.min&&mid<m.max?[m.min,mid,m.max]:[m.min,m.max]){
   const tick=el('span',fmt(n,key));tick.style.setProperty('--tick',(span>0?100*(n-m.min)/span:0)+'%');scale.append(tick);
  }
- head.append(label,info(key,title),display);row.append(head,slider,scale);container.append(row);
+ const source=key==='ap'?el('span','По конечному диаметру',{class:'ap-source',id:'ap-source',hidden:''}):null;
+ const headingHelp=info(key,title);
+ head.append(label,headingHelp);if(source)head.append(source);head.append(display);
+ const sliderError=key==='endDiameter'?el('small','',{class:'field-error',role:'alert',id:'end-slider-error',hidden:''}):null;
+ row.append(head,slider,scale);if(sliderError)row.append(sliderError);container.append(row);
  display.onclick=()=>exactField(key);
- function value(){const n=number(state[key]);const v=Math.min(m.max,Math.max(m.min,n??m.min));slider.value=String(v);const position=Number(slider.value),ratio=(position-m.min)/(m.max-m.min||1);slider.style.setProperty('--fill',(100*ratio)+'%');slider.style.setProperty('--offset',(ratio>0&&ratio<1?18*(.5-ratio):0)+'px');display.replaceChildren(el('span',fmt(n,key),{class:'field-number'}),document.createTextNode(' '),el('span',m.unit,{class:'field-unit'}));}
- slider.oninput=()=>{state[key]=Number(slider.value);value();refresh(true)};
+ function value(apOverride=null){
+  const locked=!!source&&apOverride!==null;
+  const n=locked?apOverride:number(state[key]);const v=Math.min(m.max,Math.max(m.min,n??m.min));slider.value=String(v);
+  const position=Number(slider.value),ratio=(position-m.min)/(m.max-m.min||1);
+  slider.style.setProperty('--fill',(100*ratio)+'%');slider.style.setProperty('--offset',(ratio>0&&ratio<1?18*(.5-ratio):0)+'px');
+  display.replaceChildren(el('span',fmt(n,key),{class:'field-number'}),document.createTextNode(' '),el('span',m.unit,{class:'field-unit'}));
+  if(source){
+   source.hidden=!locked;slider.disabled=display.disabled=locked;
+   for(const control of [slider,display]){if(locked)control.setAttribute('aria-describedby',source.id);else control.removeAttribute('aria-describedby');}
+  }
+ }
+ slider.oninput=()=>{
+  if(slider.disabled)return;
+  const next=Number(slider.value), message=sliderError&&resolveEndDiameter({...calcInput(),endDiameter:next}).error;
+  if(sliderError){sliderError.hidden=!message;sliderError.textContent=message||'';if(message){slider.setAttribute('aria-invalid','true');slider.setAttribute('aria-describedby',sliderError.id);}else{slider.removeAttribute('aria-invalid');slider.removeAttribute('aria-describedby');}}
+  if(message){value();return}
+  state[key]=next;if(key!=='ap')value();refresh(true);
+ };
  nodes[key]={display,slider,value};value();
 }
 function resultValue(x,i){
@@ -140,7 +165,9 @@ function resultValue(x,i){
  return String(Number(x.value.toFixed(2)));
 }
 function refresh(persist=false){
- result=calculate(calcInput());
+ const input=calcInput();
+ result=calculate(input);
+ nodes.ap?.value(result.ok?(result.apFromEndDiameter?result.ap:null):resolveEndDiameter(input).ap);
  if(Number.isFinite(state.profile.diameterMax)&&state.diameter>state.profile.diameterMax)result={...result,ok:false,errors:[...(result.errors??[]),'Диаметр выше подтверждённого предела профиля.'],cards:[]};
  const fallback=[{label:'Обороты S',unit:'об/мин'},{label:'Подача '+state.feedMode,unit:''},{label:'Результат',unit:''},{label:'Мин. подача',unit:'мм/мин'}];
  const presentation=result.cards?.length?result.cards.slice(0,4):fallback;
@@ -184,6 +211,7 @@ async function copy(){
  if(!result.ok)return;
  const lines=['ShopTurn · параметры для ручного ввода, не NC-программа',op().label,tool().label,material().label,state.profile.wcs||'G54','Шпиндель: '+state.mode+'; подача: '+state.feedMode];
  for(const x of result.cards)if(Number.isFinite(x.value)){if(x.unit==='об/мин'&&result.programmedRpm==null){lines.push('Целое значение S для переноса не определено.');continue}lines.push(x.label+': '+(x.unit==='об/мин'?result.programmedRpm:resultValue(x,0))+' '+x.unit);}
+ if(Number.isFinite(result.ap))lines.push('Ap: '+fmt(result.ap,'ap')+' мм');
  if(state.mode==='G96')lines.push('Указанный предел: '+state.rpmLimit+' об/мин');
  if(result.rpmCap!=null)lines.push('Учтённый предел: '+Math.floor(result.rpmCap)+' об/мин');
  if(Number.isFinite(result.timeMinutes))lines.push('Рабочий проход: '+result.timeMinutes.toFixed(2)+' мин, без вспомогательных движений.');
@@ -206,7 +234,7 @@ async function sync(){
 }
 const close=()=>$('dialog').close();
 let selector,library;
-const screens=createScreens({el,dialog,number,copyInput,restore,sync,storageError,tool,material,operations,category,chooseTool,recognizeLabel,parseLabel,prepareOfflineOCR,
+const screens=createScreens({el,dialog,number,validateEndDiameter:endDiameter=>resolveEndDiameter({...calcInput(),endDiameter}).error,copyInput,restore,sync,storageError,tool,material,operations,category,chooseTool,recognizeLabel,parseLabel,prepareOfflineOCR,
  get db(){return db},get profiles(){return profiles},get state(){return state},get result(){return result},defaultProfile,canSelect, close, showPicker:opts=>selector.open(opts), showPersonal:async(back,id)=>{await library.open({back});if(id)await library.detail(id)},afterChange:()=>{renderSelectors();renderFields();refresh(true)}});
 library=createLibraryScreen({get db(){return db},el,dialog,sync,defaultProfile,get state(){return state},canSelect,onUseManual:()=>{chooseTool('manual');close()},onSelect:t=>{if(chooseTool(typeof t==='string'?t:t.id))close()},onBack:()=>screens.settings()});
 selector=createToolSelector({el,dialog,operations,selected:()=>state.tool,canSelect,getPersonal:()=>userTools,

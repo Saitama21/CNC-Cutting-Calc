@@ -151,3 +151,43 @@ test("G97 copy suggestion cannot round above fractional cap",()=>{
   assert.equal(calculate({rpmInput:0,vc:null}).ok,false);
   const c=result({mode:"G96",rpmLimit:2000,vc:75,rpmInput:134});close(c.rpm,rpmFor(75,32));
 });
+
+test("effective Ap is shared with geometry and insert limits in G97 and G96",()=>{
+  for(const mode of ["G97","G96"]){
+    const q={mode,rpmLimit:3000,diameter:42.5,ap:.3,ranges:{ap:[.15,1]}};
+    const derived=result({...q,endDiameter:40});
+    assert.equal(derived.ap,1.25);
+    assert.equal(derived.apFromEndDiameter,true);
+    assert.equal(derived.cards[2].value,2.5);
+    assert.equal(derived.rangeStatus,"outside");
+    const manual=result({...q,endDiameter:null});
+    assert.equal(manual.ap,.3);
+    assert.equal(manual.apFromEndDiameter,false);
+    assert.equal(manual.cards[2].value,.6);
+    assert.equal(manual.rangeStatus,"within");
+  }
+  const boring=result({operation:"boring",diameter:20,endDiameter:"23,0",ap:.3});
+  assert.equal(boring.ap,1.5);
+  assert.equal(boring.apFromEndDiameter,true);
+  assert.equal(boring.cards[2].value,3);
+});
+
+test("end diameter validation is shared without making radial travel an Ap",async()=>{
+  const {resolveEndDiameter}=await import("../../src/calculators/index.js");
+  for(const operation of operations.map(o=>o.id)){
+    const supports=["turn-rough","turn-finish","boring","facing","parting"].includes(operation);
+    const derive=["turn-rough","turn-finish","boring"].includes(operation);
+    const q={operation,diameter:20,ap:.3,endDiameter:operation==="boring"?23:18};
+    const v=resolveEndDiameter(q);
+    assert.equal(v.error,null);
+    assert.equal(v.ap!==null,derive);
+    assert.equal(v.endDiameter!==null,supports);
+    assert.equal(Boolean(resolveEndDiameter({...q,endDiameter:"not numeric"}).error),supports);
+  }
+  for(const endDiameter of [0,-1,20,22])assert.ok(resolveEndDiameter({operation:"turn-finish",diameter:20,endDiameter}).error);
+  for(const operation of ["facing","parting"]){
+    assert.equal(resolveEndDiameter({operation,diameter:20,endDiameter:0}).error,null);
+    assert.ok(resolveEndDiameter({operation,diameter:20,endDiameter:20}).error);
+  }
+  assert.ok(resolveEndDiameter({operation:"boring",diameter:20,endDiameter:23,profile:{diameterMax:22}}).error);
+});

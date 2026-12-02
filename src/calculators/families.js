@@ -32,6 +32,8 @@ export const families=Object.freeze({
   }
 });
 export function estimateTime(q, stats, cap) {
+  // Without a final diameter there is no radial CSS path to integrate.
+  if(Object.hasOwn(stats,"radialEnd")&&stats.radialEnd===null&&q.mode==="G96")return null;
   const path=stats.cutPath??q.length;
   if(path===null)return null;
   if(stats.radialEnd!=null&&q.mode==="G96")return radialTime(q.diameter,stats.radialEnd,q.vc,cap,stats.feedPerRev);

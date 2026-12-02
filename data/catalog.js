@@ -27,7 +27,7 @@ export const materials = materialRows.map(([id,label,group,useGroupRanges=true])
 
 export const families = [
   "TNMG","CNMG","WNMG","DNMG","VNMG","SNMG","CCMT","DCMT","VCMT","TCMT","CCGT",
-  "MGMN","MGGN","MMT","SOMX","AOMT",
+  "MGMN","MGGN","MMT","SOMX","AOMT","TNMA",
 ];
 
 const reference = {
@@ -96,6 +96,20 @@ supplemental.push({
   ],
   notes:"Диапазоны производителя: P2.1.Z.AN (175 HB), 95°: Vc 335–385 м/мин, Fn 0,18–0,30 мм/об, Ap 1–6 мм; K2.2.C.UT (245 HB), 95°: Vc 200–225 м/мин, Fn 0,18–0,26 мм/об, Ap 1–6 мм. Не применять к ISO P/K без уточнения подгруппы и угла в плане.",
 });
+// Exact tool/holder pairs on Boehlerit's own suitable-product lists.
+// Do not lift grouped Vc from product pages into a broad recommendation.
+const boehleritRows=[
+ ["6411838","TNMG160404 ER-BC","LC435D","ER-BC","MS","boehlerit-6406123",0.4],
+ ["5140017","TNMA160408","BCK10T",null,"","boehlerit-6406119",0.8],
+ ["5029153","TNMG160404-FMP","LCP15T","FMP","","boehlerit-6406361",0.4],
+];
+supplemental.push(...boehleritRows.map(([sku,designation,grade,chipbreaker,groups,holderId,noseRadius])=>({
+ id:"boehlerit-"+sku,label:designation+" · "+grade,designation,grade,chipbreaker,
+ family:designation.slice(0,4),type:"turning",manufacturer:"Boehlerit",holderId,noseRadius,
+ materialGroups:groups.split(""),ranges:{},status:"identity-verified",image:null,
+ source:"https://eshop.boehlerit.com/products/"+sku+"/",
+ sourceNote:"Boehlerit: карточка изделия и связь с совместимой державкой. Режим проверять по точному материалу.",
+})));
 const mgt = "https://korloy.com/en/ebook/MGT%28EM%29/assets/contents/download.pdf#page=4";
 supplemental.push(
   korloy("MGMN200-G","PC9030","MGMN","grooving",mgt,{

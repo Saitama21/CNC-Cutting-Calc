@@ -1,6 +1,6 @@
 /** Durable local PWA data. All import records are checked before opening a write transaction. */
 export const DB_NAME = 'cnc-cutting-calc';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 export const SCHEMA_VERSION = 1;
 export const STORES = Object.freeze(['tools','modes','profiles','history','photos','settings']);
 export const HISTORY_LIMIT = 200;
@@ -49,11 +49,16 @@ function normalize(store, value, imported = false) {
   if (record.updatedAt != null && !positive(record.updatedAt, true)) typeError('Некорректное время записи');
   record.createdAt ??= Date.now();
   record.updatedAt = imported ? (record.updatedAt ?? record.createdAt) : Date.now();
-  for (const key of ['photoId','profileId','toolId','materialId']) {
+  for (const key of ['photoId','toolPhotoId','packagingPhotoId','profileId','toolId','materialId']) {
     if (record[key] != null && !safeId(record[key])) typeError('Недопустимая ссылка в записи');
   }
   if (store === 'tools') {
     if (!requireName(record.label ?? record.name ?? record.marking)) typeError('Укажите маркировку инструмента');
+    if (record.category != null && (typeof record.category !== 'string' || !/^[a-z][a-z-]{0,39}$/.test(record.category))) typeError('Некорректная категория инструмента');
+    if (record.turretSlot != null && (!Number.isInteger(record.turretSlot) || !positive(record.turretSlot))) typeError('Позиция револьвера должна быть положительным целым числом');
+    if (record.favorite != null && typeof record.favorite !== 'boolean') typeError('Некорректная отметка избранного');
+    if (record.checkedModeIds != null && (!Array.isArray(record.checkedModeIds) || record.checkedModeIds.length > 100 || !record.checkedModeIds.every(safeId))) typeError('Некорректные ссылки на проверенные режимы');
+
     for (const key of ['diameter','teeth','radius','noseRadius','vcMin','vcMax','feedMin','feedMax','apMin','apMax']) {
       if (record[key] != null && !positive(record[key], ['apMin','radius','noseRadius'].includes(key))) typeError(`Некорректное значение ${key}`);
     }
@@ -63,7 +68,7 @@ function normalize(store, value, imported = false) {
       if (!isObject(record.ranges)) typeError('Некорректные диапазоны');
       for (const [group,ranges] of Object.entries(record.ranges)) {
         if (!/^[PMKNSH]$|^other$/.test(group) || !isObject(ranges)) typeError('Некорректная группа материала');
-        for (const key of ['vc','feed','ap','depth','fn','fz']) {
+        for (const key of ['vc','feed','ap','depth','fn','fz','ae']) {
           const band = ranges[key];
           if (band == null) continue;
           if (!Array.isArray(band) || band.length !== 2 || !band.every(v=>positive(v,key==='ap'||key==='depth')) || band[0] > band[1]) typeError('Некорректный диапазон инструмента');
@@ -73,7 +78,7 @@ function normalize(store, value, imported = false) {
   }
   if (store === 'profiles') {
     if (!requireName(record.name ?? record.label)) typeError('Укажите название станка');
-    for (const key of ['mainRpm','liveRpm','holdingRpm','chuckRpm','userRpm','diameterMax']) {
+    for (const key of ['mainRpm','liveRpm','liveHoldingRpm','holdingRpm','chuckRpm','userRpm','diameterMax']) {
       if (record[key] != null && !positive(record[key])) typeError(`Некорректный предел ${key}`);
     }
   }
@@ -135,6 +140,9 @@ export function openStorage({factory=globalThis.indexedDB,name=DB_NAME}={}) {
           collection.createIndex('byCreatedAt','createdAt');
         }
       }
+      if (event.oldVersion < 2) {
+        opening.transaction.objectStore('tools').createIndex('byCategory','category');
+      }
     };
     opening.onerror=()=>reject(opening.error);
     opening.onsuccess=()=>{
@@ -177,20 +185,51 @@ export function openStorage({factory=globalThis.indexedDB,name=DB_NAME}={}) {
             });
           });
         },
+        async putWithPhotos(store,value,photos={}) {
+          if (!['tools','modes'].includes(store) || !isObject(photos)) typeError('Фотографии можно привязать только к инструменту или режиму');
+          const allowed=store==='tools'?['toolPhotoId','packagingPhotoId']:['photoId'];
+          if (Object.keys(photos).some(k=>!allowed.includes(k))) typeError('Неизвестное поле фотографии');
+          const entry={...value}, prepared=[];
+          for (const [key,photo] of Object.entries(photos)) {
+            if (photo===null) entry[key]=null;
+            else {
+              const checked=normalize('photos',{...photo,id:null});
+              prepared.push(checked); entry[key]=checked.id;
+            }
+            if (key==='packagingPhotoId') entry.photoId=entry[key];
+          }
+          const record=normalize(store,entry);
+          return execute([store,'photos'],'readwrite',tx=>{
+            const target=tx.objectStore(store), album=tx.objectStore('photos');
+            return request(target.get(record.id)).then(old=>{
+              if (old?.createdAt != null) record.createdAt=old.createdAt;
+              return Promise.all([...prepared.map(photo=>request(album.add(photo))),request(target.put(record))]).then(()=>record);
+            });
+          });
+        },
         remove(store,id) {
           assertStore(store);
           if (!safeId(id)) return Promise.reject(new TypeError('Недопустимый ID записи'));
           return execute([store],'readwrite',tx=>request(tx.objectStore(store).delete(id)));
         },
-        async exportJSON() {
-          const entries=await execute(STORES,'readonly',tx=>Promise.all(STORES.map(s=>request(tx.objectStore(s).getAll()))));
-          const backup=JSON.stringify({format:DB_NAME,version:SCHEMA_VERSION,exportedAt:new Date().toISOString(),data:Object.fromEntries(STORES.map((s,i)=>[s,entries[i]]))});
+        async exportJSON({toolsOnly=false}={}) {
+          const names=toolsOnly?['tools','modes','photos']:STORES;
+          const entries=await execute(names,'readonly',tx=>Promise.all(names.map(s=>request(tx.objectStore(s).getAll()))));
+          const data=Object.fromEntries(names.map((s,i)=>[s,entries[i]]));
+          if(toolsOnly){
+            const modeIds=new Set(data.tools.flatMap(x=>x.checkedModeIds??[]));
+            data.modes=data.modes.filter(x=>modeIds.has(x.id)&&x.tags?.includes('Проверен на станке'));
+            const photoIds=new Set([...data.tools,...data.modes].flatMap(x=>[x.photoId,x.toolPhotoId,x.packagingPhotoId]).filter(Boolean));
+            data.photos=data.photos.filter(x=>photoIds.has(x.id));
+          }
+          const backup=JSON.stringify({format:DB_NAME,version:SCHEMA_VERSION,scope:toolsOnly?'tools':'full',exportedAt:new Date().toISOString(),data});
           if (backup.length>MAX_IMPORT_CHARS) typeError('Слишком много данных для одной резервной копии. Удалите лишние фото после сохранения отдельно.');
           return backup;
         },
         async importJSON(text,{replace=false}={}) {
           const data=validateBackup(text);
           if (typeof replace!=='boolean') typeError('Неизвестный режим импорта');
+          if (replace && JSON.parse(text).scope==='tools') typeError('Копия библиотеки не может заменять всю базу');
           return execute(STORES,'readwrite',tx=>Promise.all(STORES.map(store=>{
             const collection=tx.objectStore(store);
             if (replace) collection.clear();

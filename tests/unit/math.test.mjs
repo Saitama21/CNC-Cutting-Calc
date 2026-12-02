@@ -108,3 +108,46 @@ test("extreme numerical values cannot leak nonfinite geometry, feed or time",()=
   assert.equal(calculate({operation:"thread-external",pitch:Number.MAX_VALUE,starts:2}).ok,false);
   assert.equal(calculate({length:Number.MAX_VALUE,feed:.000001}).ok,false);
 });
+
+test("five specification benchmarks preserve internal precision and display rounding",()=>{
+  const turn1=result({operation:"turn-rough",diameter:32,vc:75,feed:.10,ap:.30});
+  const turn2=result({operation:"turn-finish",diameter:40,vc:62,feed:.11,ap:.30});
+  for(const [r,s,vf] of [[turn1,746,"74.6"],[turn2,493,"54.3"]]){
+    assert.equal(r.programmedRpm,s);assert.equal(r.feedPerMinute.toFixed(1),vf);close(r.cards[2].value,.60);
+  }
+  const bore=result({operation:"boring",diameter:24,endDiameter:26,ap:null});
+  close(bore.ap,1);close(bore.referenceDiameter,26);close(bore.rpm,1000*75/(Math.PI*26));
+  const mill=result({operation:"mill",diameter:10,vc:100,teeth:4,fz:.03,feedMode:"G94"});
+  assert.equal(mill.programmedRpm,3183);close(mill.feedPerMinute,1200/Math.PI);
+  const thread=result({operation:"thread-external",diameter:16,vc:null,rpmInput:500,pitch:1.5,starts:1});
+  close(thread.feedPerRev,1.5);close(thread.feedPerMinute,750);
+});
+
+test("official range compares actual capped Vc and optional Ae, not guessed values",()=>{
+  const low=result({diameter:12,vc:75,profile:{mainRpm:100},ranges:{vc:[60,180]}});
+  assert.equal(low.rangeStatus,"outside");assert.match(low.warnings.join(" "),/фактическая Vc/);
+  for(const [ae,status] of [[null,"unknown"],[2,"within"],[3,"outside"]]){
+    assert.equal(result({operation:"mill",ae,ranges:{ae:[1,2]}}).rangeStatus,status);
+  }
+  assert.equal(calculate({operation:"mill",ae:-1}).ok,false);
+  assert.equal(result({vc:75,ranges:{vc:[-60,180]}}).rangeStatus,"unknown");
+  assert.equal(result({operation:"boring",diameter:24,endDiameter:24.3,ranges:{ap:[.15,1.5]}}).rangeStatus,"within");
+  assert.equal(result({diameter:32,endDiameter:31.4,ranges:{ap:[.1,.3]}}).rangeStatus,"within");
+});
+
+test("final diameter and numerical safety checks apply only to relevant operation inputs",()=>{
+  assert.equal(calculate({operation:"boring",diameter:24,endDiameter:26,profile:{mainRpm:4000,diameterMax:25}}).ok,false);
+  assert.equal(calculate({operation:"groove-internal",diameter:24,ap:1,profile:{mainRpm:4000,maxWorkpieceDiameter:25}}).ok,false);
+  assert.equal(calculate({operation:"mill",profile:{mainRpm:4000,liveTool:false}}).ok,false);
+  assert.ok(result({operation:"drill",endDiameter:"stale unrelated value"}).ok);
+  assert.equal(result({operation:"facing",mode:"G96",rpmLimit:2000,length:12}).timeMinutes,null);
+  close(result({diameter:"32,",vc:"75.",feed:".1"}).rpm,rpmFor(75,32));
+});
+
+test("G97 copy suggestion cannot round above fractional cap",()=>{
+  const a=result({rpmInput:750,vc:null,profile:{mainRpm:749.9}});
+  close(a.rpm,749.9);assert.equal(a.programmedRpm,749);
+  const b=result({rpmInput:.4,vc:null});assert.equal(b.programmedRpm,null);
+  assert.equal(calculate({rpmInput:0,vc:null}).ok,false);
+  const c=result({mode:"G96",rpmLimit:2000,vc:75,rpmInput:134});close(c.rpm,rpmFor(75,32));
+});

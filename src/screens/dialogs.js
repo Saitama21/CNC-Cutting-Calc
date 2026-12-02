@@ -1,4 +1,5 @@
-import { holders, decodeHolder, checkHolderFit } from '../../data/holders.js';
+import { holderCatalog as holders, decodeHolder, checkHolderFit } from '../../data/holders.js';
+import { reviseSavedMode } from './library.js';
 import { photoRecord } from '../storage/index.js';
 export function createScreens(ctx){
  const {el,dialog,number}=ctx;
@@ -16,12 +17,7 @@ export function createScreens(ctx){
   if(options.required)x.required=true;
   row.append(x);form.append(row);return x;
  }
- function n(form,key){const raw=form.elements[key]?.value?.trim();if(!raw)return null;const out=number(raw);if(out===null)throw new Error('«'+form.elements[key].parentElement.firstChild.textContent+'»: введите число.');return out}
- async function readPhoto(file){
-  if(!file)return null;
-  const photo=await ctx.db.put('photos',await photoRecord(file));
-  return photo?.id??null;
- }
+ function n(form,key){const input=form.elements?.[key]??form.querySelector('[name='+key+']');const raw=input?.value?.trim();if(!raw)return null;const out=number(raw);if(out===null)throw new Error('«'+input.parentElement.firstChild.textContent+'»: введите число.');return out}
  function formFor(title,handler,back){
   const f=el('form',null,{class:'dialog-stack'}),submit=el('button','Сохранить',{type:'submit'});
   f.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{await handler(f)}catch(err){error(f,err)}finally{submit.disabled=false}};
@@ -37,8 +33,10 @@ export function createScreens(ctx){
   const f=field(p,'feedMode','Режим подачи',ctx.state.feedMode,{choices:sync?[['G95','G95 · синхронно по ходу']]:o?.id==='mill'?[['G94','G94 · мм/мин, расчёт из Fz']]:[['G95','G95 · мм/об'],['G94','G94 · мм/мин']]});
   const l=field(p,'limit','Предел G96, об/мин',ctx.state.rpmLimit,{inputmode:'numeric'});
   const label=l.parentElement;
+  const rpm=field(p,'rpmInput','Заданные S для G97, об/мин (необязательно)',ctx.state.rpmInput,{inputmode:'decimal'});
+  if(['turning','boring'].includes(o.family))field(p,'endDiameter','Конечный диаметр, мм (необязательно, пересчитывает Ap)',ctx.state.endDiameter,{inputmode:'decimal'});
   if(!o.fields.includes('length')&&!['facing','parting'].includes(o.id))field(p,'length','Длина рабочего прохода, мм (необязательно)',ctx.state.length,{inputmode:'decimal'});
-  const update=()=>{label.hidden=g.value!=='G96';f.disabled=g.value==='G96'||sync||o?.id==='mill';if(g.value==='G96')f.value='G95'};
+  const update=()=>{label.hidden=g.value!=='G96';rpm.parentElement.hidden=g.value!=='G97';f.disabled=g.value==='G96'||sync||o?.id==='mill';if(g.value==='G96')f.value='G95'};
   g.onchange=update;update();
   p.append(el('p','Ограничение G96 обязательно. В Siemens обычный G96 выбирает подачу на оборот.'),b('Применить',()=>{
    const limit=number(l.value);
@@ -49,7 +47,9 @@ export function createScreens(ctx){
     ctx.state.feed=f.value==='G94'?(last?.ok?last.feedPerMinute:null):(last?.ok?last.feedPerRev:null);
    }
    const v=p.querySelector('[name=length]');if(v){const value=number(v.value);if(v.value.trim()&&!(value>0))throw new Error('Длина рабочего прохода должна быть положительной.');ctx.state.length=value;}
-   ctx.state.feedMode=f.value;ctx.state.mode=g.value;ctx.state.rpmLimit=g.value==='G96'?limit:null;
+   const direct=g.value==='G97'?n(p,'rpmInput'):null;if(direct!==null&&!(direct>=1))throw new Error('Обороты S должны быть не меньше 1 об/мин.');
+   const end=p.querySelector('[name=endDiameter]');if(end)ctx.state.endDiameter=n(p,'endDiameter');
+   ctx.state.rpmInput=direct;ctx.state.feedMode=f.value;ctx.state.mode=g.value;ctx.state.rpmLimit=g.value==='G96'?limit:null;
    ctx.afterChange();document.getElementById('dialog').close();
   }));
   dialog('Шпиндель и подача',p);
@@ -58,15 +58,23 @@ export function createScreens(ctx){
  async function saveMode(entry=null){
   const input=entry?.input??ctx.copyInput();
   const {form,finish}=formFor(entry?.id?'Редактировать режим':'Сохранить режим',async f=>{
-   const photoId=f.elements.photo.files[0]?await readPhoto(f.elements.photo.files[0]):entry?.photoId??null;
-   const labels=[...f.querySelectorAll('input[name=tag]:checked')].map(n=>n.value);
-   await ctx.db.put('modes',{...(entry??{}),name:f.elements.title.value.trim(),input,favorite:f.elements.favorite.checked,tags:labels,photoId});
+   const newPhoto=f.elements.photo.files[0]?await photoRecord(f.elements.photo.files[0]):null;
+   const replace=f.elements.replaceInput?.checked===true;
+   if(replace&&!ctx.result?.ok)throw new Error('Текущий расчёт содержит ошибки.');
+   const labels=replace?[]:[...f.querySelectorAll('input[name=tag]:checked')].map(n=>n.value);
+   const name=f.elements.title.value.trim();if(!name)throw new Error('Введите название режима.');
+   const revised=reviseSavedMode(entry??{input},{name,input:replace?ctx.copyInput():input,favorite:f.elements.favorite.checked,resultNotes:replace?'':f.elements.notes.value.trim()});
+   if(replace){revised.tags=[];revised.photoId=null;revised.resultNotes='';delete revised.notes;}
+   else{revised.tags=labels;revised.notes=revised.resultNotes;}
+   await ctx.db.putWithPhotos('modes',revised,!replace&&newPhoto?{photoId:newPhoto}:{});
    await saved('modes');
   },()=>saved('modes'));
   field(form,'title','Название',entry?.name??ctx.tool().label+' · '+input.diameter+' мм',{required:true});
   const fav=field(form,'favorite','Избранное','',{type:'checkbox'});fav.checked=!!entry?.favorite;
   for(const tag of tags){const x=field(form,'tag',tag,tag,{type:'checkbox'});x.checked=!!entry?.tags?.includes(tag)}
+  field(form,'notes','Что получилось',entry?.resultNotes??entry?.notes);
   field(form,'photo','Фото результата','',{type:'file',accept:'image/*'});
+  if(entry?.id)field(form,'replaceInput','Заменить параметры текущим расчётом (снять отметки и фото прежней обработки)','',{type:'checkbox'});
   await showPhoto(form,entry?.photoId);finish();
  }
  async function saved(section='modes'){
@@ -76,14 +84,15 @@ export function createScreens(ctx){
   p.append(nav,b('Сохранить текущий расчёт',()=>saveMode(),{disabled:ctx.result?.ok?null:true}));
   const q=field(p,'search','Поиск');q.type='search';const list=el('div',null,{class:'dialog-stack'});p.append(list);
   const entries=(await ctx.db.list(section==='history'?'history':'modes')).filter(x=>section!=='favorite'||x.favorite).sort((a,b)=>b.updatedAt-a.updatedAt);
+  function awaitPhotoIfOpen(card,x){if(x.photoId){const photo=el('details');const heading=el('summary','Фото обработки');photo.append(heading);card.append(photo);photo.ontoggle=()=>{if(photo.open&&photo.childElementCount===1)void showPhoto(photo,x.photoId).catch(e=>error(photo,e));};}}
   function draw(){
    const needle=q.value.trim().toLocaleLowerCase('ru');
-   list.replaceChildren();const hits=entries.filter(x=>[x.name,x.label,...(x.tags??[])].some(x=>String(x??'').toLocaleLowerCase('ru').includes(needle)));
+   list.replaceChildren();const hits=entries.filter(x=>[x.name,x.label,x.notes,...(x.tags??[])].some(x=>String(x??'').toLocaleLowerCase('ru').includes(needle)));
    if(!hits.length)list.append(el('p','Записей нет.'));
    for(const x of hits){
     const card=el('article',null,{class:'saved-entry'}), actions=el('div',null,{class:'dialog-actions'});
     card.append(el('strong',x.name??x.label),el('small',new Date(x.updatedAt).toLocaleString('ru')),actions);
-    if(x.tags?.length)card.append(el('p',x.tags.join(' · ')));
+    if(x.tags?.length)card.append(el('p',x.tags.join(' · ')));if(x.resultNotes??x.notes)card.append(el('p',x.resultNotes??x.notes));awaitPhotoIfOpen(card,x);
     actions.append(b('Открыть',()=>{ctx.restore(x.input);document.getElementById('dialog').close()}));
     if(section==='history')actions.append(b('Сохранить',()=>saveMode({input:x.input,name:x.label})));
     else actions.append(b(x.favorite?'Убрать ★':'В избранное',async()=>{await ctx.db.put('modes',{...x,favorite:!x.favorite});await saved(section)}), b('Правка',()=>saveMode(x)),b('Дублировать',async()=>{const {id,...copy}=x;await ctx.db.put('modes',{...copy,name:x.name+' (копия)'});await saved(section)}));
@@ -95,9 +104,9 @@ export function createScreens(ctx){
  }
  async function settings(){
   if(!ctx.db)throw new Error('Хранилище пока недоступно.');
-  const p=shell(), selector=field(p,'profile','Профиль станка',ctx.state.profile.id,{choices:[ctx.defaultProfile,...ctx.profiles.filter(x=>x.id!==ctx.defaultProfile.id)].map(x=>[x.id,x.label])});
+  const p=shell(), selector=field(p,'profile','Профиль станка',ctx.state.profile.id,{choices:[ctx.profiles.find(x=>x.id===ctx.defaultProfile.id)??ctx.defaultProfile,...ctx.profiles.filter(x=>x.id!==ctx.defaultProfile.id)].map(x=>[x.id,x.label])});
   selector.onchange=()=>{ctx.state.profile=ctx.profiles.find(x=>x.id===selector.value)??{...ctx.defaultProfile};ctx.afterChange();void settings()};
-  p.append(el('p',(ctx.state.profile.controller||'Стойка не указана')+' · '+(ctx.state.profile.wcs||'G54')),b('Добавить профиль',()=>profileForm()),b('Задать ограничения профиля',()=>profileForm(ctx.state.profile)),b('Справочник инструментов',catalog),b('База державок',holderCatalog),b('Добавить инструмент',()=>toolForm()),b('С коробочки',ocr),b('Экспорт JSON',async()=>{
+  p.append(el('p',(ctx.state.profile.controller||'Стойка не указана')+' · '+(ctx.state.profile.wcs||'G54')),b('Добавить профиль',()=>profileForm()),b('Задать ограничения профиля',()=>profileForm(ctx.state.profile)),b('Справочник инструментов',catalog),b('База державок',holderCatalog),b('Мой инструмент',()=>ctx.showPersonal(settings)),b('С коробочки',ocr),b('Экспорт JSON',async()=>{
    const text=await ctx.db.exportJSON();const blob=new Blob([typeof text==='string'?text:JSON.stringify(text)],{type:'application/json'});
    const u=URL.createObjectURL(blob), a=el('a',null,{href:u,download:'cnc-cutting-calc-backup.json'});a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)
   }));
@@ -109,42 +118,39 @@ export function createScreens(ctx){
  function profileForm(p){
   const {form,finish}=formFor(p?'Ограничения станка':'Новый профиль',async f=>{
    const rec={...p,label:f.elements.label.value.trim(),controller:f.elements.controller.value.trim(),wcs:'G54',yAxis:f.elements.yAxis.checked,liveTool:f.elements.liveTool.checked,turret:n(f,'turret')};
-   for(const k of ['mainRpm','liveRpm','holdingRpm','chuckRpm','userRpm','diameterMax'])rec[k]=n(f,k);
+   for(const k of ['mainRpm','liveRpm','liveHoldingRpm','holdingRpm','chuckRpm','userRpm','diameterMax'])rec[k]=n(f,k);
+   for(const k of ['mainRpm','liveRpm','liveHoldingRpm','holdingRpm','chuckRpm','userRpm','diameterMax'])if(rec[k]!==null&&!(rec[k]>0))throw new Error('Пределы должны быть положительными.');
+   if(rec.turret!==null&&(!Number.isInteger(rec.turret)||rec.turret<=0))throw new Error('Число позиций должно быть положительным целым.');
+   if(rec.id===ctx.defaultProfile.id&&rec.mainRpm>ctx.defaultProfile.mainRpm)throw new Error('Основной шпиндель CK52PT-Y: не более 4000 об/мин.');
    if(!p?.id)rec.id=crypto.randomUUID();
    await ctx.db.put('profiles',rec);await ctx.sync();ctx.state.profile=rec;ctx.afterChange();await settings();
   },settings);
   field(form,'label','Название',p?.label,{required:true});field(form,'controller','Стойка',p?.controller);
-  for(const [k,v] of Object.entries({mainRpm:'Основной шпиндель, об/мин',liveRpm:'Приводной инструмент, об/мин',holdingRpm:'Закрепление, об/мин',chuckRpm:'Патрон, об/мин',userRpm:'Пользовательский предел, об/мин',diameterMax:'Подтверждённый предел диаметра, мм',turret:'Позиций револьвера'}))field(form,k,v,p?.[k],{inputmode:'decimal'});
+  for(const [k,v] of Object.entries({mainRpm:'Основной шпиндель, об/мин',liveRpm:'Приводной инструмент, об/мин',liveHoldingRpm:'Крепление приводного инструмента, об/мин',holdingRpm:'Закрепление, об/мин',chuckRpm:'Патрон, об/мин',userRpm:'Пользовательский предел, об/мин',diameterMax:'Подтверждённый предел диаметра, мм',turret:'Позиций револьвера'}))field(form,k,v,p?.[k],{inputmode:'decimal'});
   field(form,'yAxis','Ось Y','',{type:'checkbox'}).checked=!!p?.yAxis;
   field(form,'liveTool','Приводной инструмент','',{type:'checkbox'}).checked=!!p?.liveTool;
   form.append(el('p','Неизвестные пределы оставьте пустыми. App не считает неизвестный предел безопасным.'));finish();
  }
- async function catalog(){
-  const p=shell(), query=field(p,'filter','Фильтр инструментов');query.type='search';
-  const {tools,families}=await import('../../data/catalog.js');const personal=await ctx.db.list('tools'),all=[...personal,...tools];
-  const results=el('div',null,{class:'dialog-stack'});p.append(b('Назад',settings),b('Добавить инструмент',()=>toolForm()),results);
-  function render(){const q=query.value.trim().toLowerCase();const hits=all.filter(t=>[t.label,t.grade,t.manufacturer,t.type].some(v=>String(v??'').toLowerCase().includes(q)));results.replaceChildren(el('p','Найдено: '+hits.length+' из '+all.length+' (показано до 30).'));
-   for(const t of hits.slice(0,30))results.append(b(t.label+' · '+(t.grade||t.type),()=>toolDetails(t,personal.some(x=>x.id===t.id))));
-   if(families?.length&&!q)results.append(el('p','Семейства: '+families.map(x=>typeof x==='string'?x:x.label).join(', ')));
-  }
-  query.oninput=render;render();dialog('Инструменты',p);
- }
+ function catalog(){return ctx.showPicker({mode:'catalog',back:settings})}
  function holderCatalog(){
   const p=shell(), q=field(p,'holder-query','Поиск по маркировке, посадке или станку');
   q.type='search';const hits=shell();p.append(hits,b('Назад',settings));
-  const draw=()=>{const text=q.value.toLowerCase().replace(/\s/g,'');const list=holders.filter(h=>[h.label,h.machine,h.stamp].some(x=>x.toLowerCase().replace(/\s/g,'').includes(text)));
-   hits.replaceChildren(...list.map(h=>b(h.label+' · '+h.machine,()=>holderDetails(h,holderCatalog))));
+  const draw=()=>{const text=q.value.toLowerCase().replace(/\s/g,'');const list=holders.filter(h=>[h.label,h.machine,h.manufacturer,h.stamp].some(x=>String(x??'').toLowerCase().replace(/\s/g,'').includes(text)));
+   hits.replaceChildren(...list.map(h=>b(h.label+' · '+(h.machine??h.manufacturer??''),()=>holderDetails(h,holderCatalog))));
    if(!list.length)hits.append(el('p','Нет подтверждённых записей.'));
   };q.oninput=draw;draw();dialog('База державок',p);
  }
  async function holderDetails(h,back,selected=null){
   const p=shell();
-  p.append(el('p',h.machine+' · '+h.application),el('p','Маркировка посадки на фото: '+h.stamp+'. Фото показывает установку державки, не проверку посадки конкретной пластины или станочных зазоров.'),
-   el('img',null,{src:new URL('../../'+h.image,import.meta.url).href,alt:'Фото державки MTJNR2525M16 на станке, маркировка TN 1604',class:'saved-photo'}));
+  p.append(el('p',[h.machine,h.manufacturer,h.application].filter(Boolean).join(' · ')),
+   el('p',(h.image?'Посадка по фото: ':'Посадка в каталоге: ')+h.stamp),
+   el('p',h.image?'Установка показана на фото, но посадка конкретной пластины и зазоры не проверены.':'Номинальная геометрия из каталога производителя. Установка на CK52PT-Y не подтверждена.'));
+  if(h.image)p.append(el('img',null,{src:new URL('../../'+h.image,import.meta.url).href,alt:'Маркировка державки и её посадки',class:'saved-photo'}));
+  if(h.clamping)p.append(el('p','Крепление: '+h.clamping));
   const rows=el('dl');
   for(const [name,detail] of decodeHolder(h.label)??[]){rows.append(el('dt',name),el('dd',detail))}
   p.append(el('h3','ISO-маркировка и номинальная геометрия'),rows,el('p','Производитель, точные размеры установленного экземпляра, вылет и момент затяжки не подтверждены.'));
-  const q=field(p,'insert-fit','Проверить маркировку пластины',selected?.designation??'TNMG160404-GF');
+  const q=field(p,'insert-fit','Проверить маркировку пластины',selected?.designation??(h.image?'TNMG160404-GF':''));
   const answer=el('p',null,{'aria-live':'polite'});
   const update=()=>{answer.textContent=checkHolderFit(h,q.value).text;};
   q.oninput=update;update();p.append(answer);
@@ -154,74 +160,98 @@ export function createScreens(ctx){
   for(const x of h.sources){const row=el('p');row.append(el('a',x.label,{href:x.url,target:'_blank',rel:'noopener noreferrer'}));sources.append(row)}
   p.append(sources,b('Назад',back));dialog(h.label,p);
  }
- async function toolDetails(t,isUser){
+ async function toolDetails(t,isUser,back=catalog){
   const p=shell();p.append(el('p',[t.manufacturer,t.grade,t.holder].filter(Boolean).join(' · ')));
-  const info=t.status==='package-verified'?'Диапазоны сверены с этикеткой пользователя.':(Object.keys(t.ranges??{}).length?'Подтверждены только указанные диапазоны.':'Маркировка и сплав подтверждены, режимы не подтверждены.');
+  const info=isUser?'Пользовательская запись. Точность данных проверяет владелец.':t.status==='package-verified'?'Диапазоны сверены с этикеткой пользователя.':(Object.keys(t.ranges??{}).length?'Подтверждены только указанные диапазоны.':'Маркировка и сплав подтверждены, режимы не подтверждены.');
   p.append(el('p',t.sourceNote??info));
   for(const [g,r] of Object.entries(t.ranges??{}))p.append(el('p',g+': '+Object.entries(r).map(([k,v])=>k+' '+v.join('–')).join(' · ')));
   if(t.source&&/^https:\/\//.test(t.source))p.append(el('a','Источник производителя',{href:t.source,target:'_blank',rel:'noopener noreferrer'}));
   if(t.image&&/^public\/assets\/[a-z0-9-]+\.webp$/.test(t.image))p.append(el('img',null,{src:new URL('../../'+t.image,import.meta.url).href,alt:'Этикетка с маркировкой и диапазонами TNMG160404-GF PT8020A',class:'saved-photo'}));
   if(t.notes)p.append(el('p',t.notes));
-  const holder=holders.find(h=>h.id===t.holderId);if(holder)p.append(b('Державка '+holder.label,()=>holderDetails(holder,()=>toolDetails(t,isUser),t)));
+  for(const holder of holders.filter(h=>h.id===t.holderId||h.linkedToolIds.includes(t.id)))p.append(b('Державка '+holder.label,()=>holderDetails(holder,()=>toolDetails(t,isUser,back),t)));
   await showPhoto(p,t.photoId);
-  p.append(b('Выбрать в калькуляторе',()=>{ctx.chooseTool(t.id);document.getElementById('dialog').close()}));
-  if(isUser)p.append(b('Редактировать',()=>toolForm(t)));
-  p.append(b('Назад',catalog));dialog(t.label,p);
+  if(ctx.canSelect(t))p.append(b('Выбрать в калькуляторе',()=>{if(ctx.chooseTool(t.id))ctx.close()}));
+  if(isUser)p.append(b('Открыть мою библиотеку',()=>ctx.showPersonal(back)));
+  p.append(b('Назад',back));dialog(t.label,p);
  }
+ const ocrFields=[['vc','Vc, м/мин'],['fn','Fn, мм/об'],['fz','Fz, мм/зуб'],['ap','Ap, мм'],['ae','Ae, мм']];
+ const ocrGroups=['P','M','K','N','S','H','other'];
  function toolForm(initial={},attached=null){
-  const {form,finish}=formFor(initial.id?'Редактировать инструмент':'Новый инструмент',async f=>{
-   const group=f.elements.group.value, photo=f.elements.photo.files[0]??attached;
-   const rec={...initial,id:initial.id??crypto.randomUUID(),label:f.elements.label.value.trim(),grade:f.elements.grade.value.trim(),manufacturer:f.elements.manufacturer.value.trim(),type:f.elements.kind.value,status:'user-entered',ranges:{...(initial.ranges??{})},materialLabel:f.elements.materialLabel.value.trim(),notes:f.elements.notes.value.trim()};
+  const draft=structuredClone(initial.ranges??{});
+  const {form,finish}=formFor('Проверить и сохранить инструмент',async f=>{
+   storeGroup(activeGroup);
+   const label=f.elements.label.value.trim();if(!label)throw new Error('Введите читаемую маркировку.');
+   if(!f.elements.checked.checked)throw new Error('Сверьте поля с этикеткой либо оставьте неизвестные поля пустыми.');
+   const photo=f.elements.photo.files[0]??attached;
+   const type=f.elements.kind.value;
+   const category={turning:'insert',grooving:'grooving-tool',drilling:'drill',milling:'mill',threading:'threading-tool',tap:'tap',reamer:'reamer'}[type];
+   const rec={label,designation:label,grade:f.elements.grade.value.trim(),manufacturer:f.elements.manufacturer.value.trim(),
+    chipbreaker:f.elements.chipbreaker.value.trim(),type:type==='tap'?'threading':type==='reamer'?'drilling':type,category,status:'user-entered',
+    materialGroups:Object.keys(draft).filter(x=>x!=='other'),ranges:draft,materialLabel:f.elements.materialLabel.value.trim(),notes:f.elements.notes.value.trim(),
+    provenance:'Поля внесены пользователем после ручной сверки. OCR не подтверждает значения производителя.'};
    for(const k of ['diameter','teeth','noseRadius'])rec[k]=n(f,k);
-   const vals={};for(const [key,k] of [['vc','vc'],['feed','feed'],['depth','ap']]){
-    const min=n(f,k+'Min'),max=n(f,k+'Max');
+   const stored=await ctx.db.putWithPhotos('tools',rec,photo?{packagingPhotoId:await photoRecord(photo)}:{});
+   await ctx.sync();await ctx.showPersonal(catalog,stored.id);
+  },ocr);
+  field(form,'label','Маркировка',initial.label,{required:true});field(form,'manufacturer','Производитель',initial.manufacturer);
+  field(form,'grade','Сплав',initial.grade);field(form,'chipbreaker','Стружколом',initial.chipbreaker);
+  field(form,'kind','Тип инструмента',initial.type??ctx.category(),{choices:[['turning','Точение'],['grooving','Канавки / отрезание'],['drilling','Сверло'],['milling','Фреза'],['threading','Резец для резьбы'],['tap','Метчик'],['reamer','Развёртка']]});
+  const group=field(form,'group','Группа ISO',Object.keys(draft)[0]??'other',{choices:ocrGroups.map(x=>[x,x==='other'?'Не указана / вне ISO':x])});
+  field(form,'materialLabel','Материал обработки',initial.materialLabel);
+  for(const [key,label] of ocrFields)for(const suffix of ['Min','Max'])field(form,key+suffix,label+(suffix==='Min'?' · от':' · до'),'',{inputmode:'decimal'});
+  let activeGroup=group.value;
+  const msg=el('p',null,{role:'status'});form.append(msg);
+  function fill(){const r=draft[activeGroup];for(const [key] of ocrFields){form.elements[key+'Min'].value=r?.[key]?.[0]??'';form.elements[key+'Max'].value=r?.[key]?.[1]??''}
+   msg.textContent='Группы с диапазонами: '+(Object.keys(draft).join(', ')||'пока нет');
+  }
+  function storeGroup(id){const vals={};
+   for(const [key] of ocrFields){const min=n(form,key+'Min'),max=n(form,key+'Max');
     if(min===null&&max===null)continue;
-    if(min===null||max===null||min>max||min<0||(key!=='depth'&&min===0))throw new Error('Проверьте обе границы: '+k);
+    if(min===null||max===null||min>max||min<0||max<=0||(key!=='ap'&&min===0))throw new Error('Группа '+id+': проверьте обе границы '+key.toUpperCase()+'.');
     vals[key]=[min,max];
    }
-   rec.ranges[group]=vals;
-   rec.photoId=photo?await readPhoto(photo):initial.photoId??null;
-   await ctx.db.put('tools',rec);await ctx.sync();ctx.chooseTool(rec.id);document.getElementById('dialog').close();
-  },catalog);
-  field(form,'label','Маркировка',initial.label,{required:true});field(form,'manufacturer','Производитель',initial.manufacturer);field(form,'grade','Сплав',initial.grade);
-  field(form,'kind','Тип инструмента',initial.type??ctx.category(),{choices:[['turning','Точение'],['grooving','Канавки / отрезание'],['drilling','Сверление'],['milling','Фрезерование'],['threading','Резьба']]});
-  const group=field(form,'group','Группа ISO',Object.keys(initial.ranges??{})[0]??'M',{choices:['P','M','K','N','S','H','other'].map(x=>[x,x==='other'?'Вне ISO':x])});
-  field(form,'materialLabel','Материал обработки',initial.materialLabel);
-  for(const [k,label] of [['vc','Vc, м/мин'],['feed','Fn / Fz по типу инструмента'],['ap','Ap, мм']])for(const suffix of ['Min','Max'])field(form,k+suffix,label+' · '+suffix,'',{inputmode:'decimal'});
-  function fill(){const r=initial.ranges?.[group.value];for(const [key,k] of [['vc','vc'],['feed','feed'],['depth','ap']]){form.elements[k+'Min'].value=r?.[key]?.[0]??'';form.elements[k+'Max'].value=r?.[key]?.[1]??''}}
-  group.onchange=fill;fill();
+   if(Object.keys(vals).length)draft[id]=vals;else delete draft[id];
+  }
+  group.onchange=()=>{try{storeGroup(activeGroup);activeGroup=group.value;fill()}catch(e){group.value=activeGroup;msg.textContent=e.message}};fill();
   for(const [k,l] of [['diameter','Диаметр инструмента, мм'],['teeth','Зубья'],['noseRadius','Радиус вершины, мм']])field(form,k,l,initial[k],{inputmode:'decimal'});
-  field(form,'notes','Примечание',initial.notes);field(form,'photo','Фото этикетки (файл)','',{type:'file',accept:'image/*'});
-  form.append(el('p','Пользовательский диапазон не является подтверждением производителя или испытанием на станке.'));finish();
+  field(form,'notes','Примечание',initial.notes);field(form,'photo','Заменить фото этикетки','',{type:'file',accept:'image/*'});
+  if(attached)form.append(el('p','Исходное фото из распознавания будет сохранено локально.'));
+  field(form,'checked','Поля сверены вручную; неизвестные характеристики оставлены пустыми','',{type:'checkbox',required:true});
+  form.append(el('p','Запись не считается режимом изготовителя или испытанием на станке.'));finish();
  }
  function ocr(){
   const p=shell(), status=el('p','Фото обрабатывается локально и никуда не отправляется.',{role:'status'});
   const cam=field(p,'camera','Снять камерой','',{type:'file',accept:'image/*',capture:'environment'});
   const pick=field(p,'gallery','Выбрать из галереи','',{type:'file',accept:'image/*'});
   const text=el('textarea',null,{rows:5,placeholder:'Маркировка и диапазоны для проверки'});const notes=el('div',null,{class:'dialog-stack'});
-  let attached=null, parsed=null;
+  let attached=null, parsed=null, running=false;
   const progress=e=>{const percent=Number(e?.progress??e);status.textContent=Number.isFinite(percent)?'OCR: '+Math.round(percent*(percent<=1?100:1))+'%':'Подготовка локального OCR…'};
   function check(r){parsed=r;notes.replaceChildren(el('p','Проверьте распознанные поля. Ничего не сохранено.'));
    for(const w of r.warnings??[])notes.append(el('small',String(w)));
-   if(r.candidates?.length)notes.append(el('pre',JSON.stringify(r.candidates,null,2)));
+   if(r.marking||r.grade||r.manufacturer||r.chipbreaker)notes.append(el('p',[r.marking,r.grade,r.manufacturer,r.chipbreaker].filter(Boolean).join(' · ')));
+   if(r.candidates?.length){const list=el('ul');for(const c of r.candidates)list.append(el('li',c.field.toUpperCase()+': '+c.min+'–'+c.max+(c.unit?' '+c.unit:'')+' · '+(c.groups?.join(', ')||'группа не указана')));notes.append(list)}
   }
   const detect=async file=>{
-    if(!file)return;attached=file;status.textContent='Распознавание…';
+    if(!file||running)return;running=true;cam.disabled=pick.disabled=true;attached=file;parsed=null;text.value='';notes.replaceChildren();status.textContent='Распознавание…';
     try{const r=await ctx.recognizeLabel(file,{onProgress:progress});text.value=r.text??'';check(r);status.textContent='Проверьте распознанное по упаковке.'}
-    catch(e){status.textContent=(e.message??'OCR недоступен')+' Доступен ручной ввод.'}
+    catch(e){status.textContent=(e.message??'OCR недоступен')+' Доступен ручной ввод.'}finally{running=false;cam.disabled=pick.disabled=false}
   };
   cam.onchange=()=>void detect(cam.files[0]);pick.onchange=()=>void detect(pick.files[0]);
   p.append(status,b('Подготовить OCR офлайн',async()=>{await ctx.prepareOfflineOCR({onProgress:progress});status.textContent='Локальные языковые данные загружены.'}),text,b('Разобрать текст',()=>check(ctx.parseLabel(text.value))),notes,b('Проверить поля вручную',()=>{
-   const r=text.value.trim()?ctx.parseLabel(text.value):parsed; const vals=r?.values??{};
+   if(running)throw new Error('Дождитесь завершения распознавания или вернитесь назад.');
+   const r=text.value.trim()?ctx.parseLabel(text.value):parsed;
    const ranges={};
-   for(const group of (r?.groups??[]).filter(x=>['P','M','K','N','S','H'].includes(x))){
-    const rows=r.candidates.filter(x=>x.field==='vc'&&x.groups.includes(group));
-    const vc=rows.length===1?[rows[0].min,rows[0].max]:null;
-    if(vc)ranges[group]=Object.fromEntries([['vc',vc],['feed',vals.fn??vals.fz],['depth',vals.ap]].filter(([,v])=>Array.isArray(v)));
+   for(const group of ocrGroups){
+    const band={};
+    for(const [key] of ocrFields){
+     const rows=(r?.candidates??[]).filter(x=>x.field===key&&(group==='other'?!x.groups?.length:x.groups?.includes(group)));
+     if(rows.length&&rows.every(x=>x.min===rows[0].min&&x.max===rows[0].max))band[key]=[rows[0].min,rows[0].max];
+    }
+    if(Object.keys(band).length)ranges[group]=band;
    }
-   toolForm({label:r?.marking??'',grade:r?.grade??'',ranges},attached)
+   toolForm({label:r?.marking??'',grade:r?.grade??'',manufacturer:r?.manufacturer??'',chipbreaker:r?.chipbreaker??'',ranges},attached)
   }),b('Назад',settings));
   dialog('С коробочки',p);
  }
- return {modes,saved,settings};
+ return {modes,saved,settings,toolDetails};
 }

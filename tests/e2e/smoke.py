@@ -19,8 +19,8 @@ with sync_playwright() as p:
     expect(page.get_by_role('button',name='Точный ввод: Диаметр D')).to_have_text('185.5 мм')
     expect(page.locator('.result-value').first).to_have_text('129')
     page.get_by_role('button',name='Справка: Диаметр D',exact=True).click()
-    chart=page.locator('#dialog svg circle'); expect(chart).to_be_visible()
-    radius=chart.get_attribute('r'); page.locator('#dialog input[type=range]').fill('165')
+    chart=page.locator('#dialog svg circle').first; expect(chart).to_be_visible()
+    radius=chart.get_attribute('r'); page.locator('#dialog input[type=range]').fill('40')
     assert chart.get_attribute('r')!=radius
     page.get_by_role('button',name='Закрыть',exact=True).click()
     page.locator('#toggle-mode').click()

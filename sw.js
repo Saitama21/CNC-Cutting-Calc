@@ -1,0 +1,29 @@
+importScripts('./offline-assets.js');
+const scope=new URL(self.registration.scope);
+const prefix='cnc-cutting-calc:'+scope.pathname+':';
+const cacheName=prefix+self.CNC_ASSET_VERSION;
+const asUrl=p=>new URL(p,scope).href;
+const allow=new Set(self.CNC_ASSETS.map(asUrl));
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+  const c=await caches.open(cacheName);
+  await c.addAll([...allow].map(u=>new Request(u,{cache:'reload'})));
+  await self.skipWaiting();
+})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+  for(const k of await caches.keys()) if(k.startsWith(prefix)&&k!==cacheName) await caches.delete(k);
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch',e=>{
+  const u=new URL(e.request.url);
+  if(e.request.method!=='GET'||u.origin!==scope.origin||!u.pathname.startsWith(scope.pathname))return;
+  const navigation=e.request.mode==='navigate'&&[scope.pathname,new URL('index.html',scope).pathname].includes(u.pathname);
+  if(!navigation&&u.pathname.startsWith(new URL('vendor/ocr/',scope).pathname)){
+    e.respondWith(caches.open('cnc-cutting-calc-ocr-v1').then(async c=>(await c.match(e.request))||fetch(e.request)));return;
+  }
+  if(!navigation&&!allow.has(u.href))return;
+  e.respondWith((async()=>{
+    const c=await caches.open(cacheName);
+    const cached=await c.match(navigation?asUrl('./index.html'):u.href);
+    return cached||fetch(e.request);
+  })());
+});

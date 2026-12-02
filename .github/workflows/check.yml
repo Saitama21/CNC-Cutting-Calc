@@ -1,0 +1,17 @@
+name: CNC Cutting Calc checks
+on:
+  pull_request:
+  push:
+    branches: [feature/cutting-calc]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run check
+      - run: git diff --exit-code -- offline-assets.js

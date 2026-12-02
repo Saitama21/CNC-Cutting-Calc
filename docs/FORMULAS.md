@@ -1,0 +1,10 @@
+# Формулы и допущения
+
+- Обороты по скорости резания: n = 1000 Vc / (πD). Vc = πDn/1000. Для G97 отображается n, для G96 — заданная Vc и сведения о введённом ограничении в параметрах и отчёте. G96 — только для применимых токарных операций, с обязательным пределом и G95. Эффективные обороты ограничены известными пределами, неизвестные пределы не считаются установленными.
+- G95: Vf = n Fn. При G94 вход F задаётся в мм/мин и может быть обратным расчётом приведён к мм/об. Для фрезы Vf = nZFz; Z — эффективные зубья. Внешняя скорость без данных оснастки не является рекомендацией.
+- Продольное точение/расточка: радиальная глубина Ap, изменение по модулю 2Ap. Направления противоположны. Для сверления такого результата нет. Для рассверливания/развёртки при указанном отверстии припуск на сторону (Dинстр − Dотв)/2, не «съём по диаметру» точения.
+- Синхронная резьба: ход за оборот = шаг × число заходов; минутная подача — обороты × ход. Не заменяет циклы и не задаёт команды.
+- Линейный участок: T = L/Vf. Радиальное G96: время интегрируется по диаметру с переходом на ограниченные обороты, рабочий радиальный путь — половина изменения диаметра. Ускорения, врезание, выдержки, отвод и смена инструмента не учтены.
+- Округляется только представление. При невалидных исходных данных копирование отключается.
+
+Первичные источники: [Siemens 828D, G96/G97 и G94/G95](https://support.industry.siemens.com/cs/attachments/48013055/PG_0710_ru_ru-RU.pdf#page=108), Sandvik Coromant: [точение](https://cdn.sandvik.coromant.com/files/sitecollectiondocuments/services/metal-cutting-e-learning/formulas-and-definitions/formulas-and-definitions-for-turning-metric-enu.pdf), [сверление](https://cdn.sandvik.coromant.com/files/sitecollectiondocuments/services/metal-cutting-e-learning/formulas-and-definitions/formulas-and-definitions-for-drilling-metric-enu.pdf), [фрезерование](https://cdn.sandvik.coromant.com/files/sitecollectiondocuments/services/metal-cutting-e-learning/formulas-and-definitions/formulas-and-definitions-for-milling-metric-enu.pdf), [резьба](https://www.sandvik.coromant.com/en-us/knowledge/threading/thread-turning/thread-turning-application-tips).

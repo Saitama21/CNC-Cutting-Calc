@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--out", default="/tmp/cnc-cutting-mobile")
     parser.add_argument("--engine", choices=("chromium", "webkit"), default="chromium")
     parser.add_argument("--all-operations", action="store_true")
+    parser.add_argument("--slider", action="store_true", help="Verify real endpoint, midpoint, step, exact entry and changed units")
     parser.add_argument("--g96", action="store_true", help="Also validate G96 limits and compact notices at 360px")
     args = parser.parse_args()
     output = Path(args.out)
@@ -36,6 +37,8 @@ def main():
         launch = {}
         if args.engine == "chromium" and os.environ.get("CHROMIUM_PATH"):
             launch = {"executable_path": os.environ["CHROMIUM_PATH"], "args": ["--no-sandbox"]}
+        if args.engine == "webkit" and os.environ.get("WEBKIT_PATH"):
+            launch["executable_path"] = os.environ["WEBKIT_PATH"]
         browser = browser_type.launch(**launch)
         for width,height in SIZES:
             ctx = browser.new_context(viewport={"width":width,"height":height}, is_mobile=True,has_touch=True,device_scale_factor=3, locale="ru-RU")
@@ -86,6 +89,36 @@ def main():
                 page.get_by_role("button", name="Применить").click()
                 page.locator("#dialog").wait_for(state="hidden")
                 assert "30.5" in page.locator(".field-value").first.inner_text()
+            if args.slider and width == 393:
+                # Other operations may have been persisted. Exercise a clean tool preset.
+                clean = browser.new_context(viewport={"width":width,"height":height}, is_mobile=True,
+                                            has_touch=True, device_scale_factor=3, locale="ru-RU")
+                q = clean.new_page()
+                q.goto(args.url)
+                row = q.locator("#fields .field").first
+                slider = row.locator("input")
+                assert row.locator(".scale span").all_text_contents() == ["10", "95", "180"]
+                assert slider.input_value() == "32"
+                assert str(round(float(slider.evaluate("(e) => parseFloat(e.style.getPropertyValue('--fill'))")),3)) == "12.941"
+                for n in (10, 95, 180):
+                    slider.fill(str(n))
+                    assert slider.input_value() == str(n)
+                    assert row.locator(".field-number").inner_text() == str(n)
+                slider.press("ArrowLeft")
+                assert slider.input_value() == "179" and row.locator(".field-number").inner_text() == "179"
+                for exact in ('30,5','30.4'):
+                    row.locator(".field-value").click()
+                    q.locator("#dialog input").fill(exact)
+                    q.get_by_role("button",name="Применить").click()
+                    assert row.locator(".field-number").inner_text() == exact.replace(',','.')
+                vc = q.locator("#fields .field").nth(1).locator("input")
+                assert [vc.get_attribute(k) for k in ("min","max")] == ["60","180"]
+                q.locator("#tool").click()
+                q.get_by_role("button",name="Ручной режим",exact=True).click()
+                assert [vc.get_attribute(k) for k in ("min","max")] == ["1","300"]
+                q.locator("#operation").select_option("mill")
+                assert q.locator("#fields .field").last.locator(".field-unit").inner_text() == "мм/зуб"
+                clean.close()
             ctx.close()
         browser.close()
     (output/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2), encoding="utf-8")

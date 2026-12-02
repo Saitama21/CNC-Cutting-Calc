@@ -7,18 +7,23 @@
   <meta name="description" content="Офлайн-калькулятор режимов резания для SINUMERIK / ShopTurn">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Режимы резания">
+  <meta name="apple-mobile-web-app-title" content="CNC Calc">
   <title>Режимы резания</title>
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" href="./public/icons/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./public/icons/apple-touch-icon.png">
+  <link rel="icon" href="./public/icons/cnc-calc-v2-favicon.ico" sizes="any">
+  <link rel="icon" href="./public/icons/cnc-calc-v2-favicon-16.png" sizes="16x16" type="image/png">
+  <link rel="icon" href="./public/icons/cnc-calc-v2-favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="./public/icons/cnc-calc-v2-apple-180.png">
   <link rel="stylesheet" href="./src/styles/main.css">
 </head>
 <body>
   <div class="shell">
     <header class="top">
-      <img width="31" height="31" class="insert-logo" src="./public/icons/insert.svg" alt="">
+      <button id="menu" class="icon-btn" type="button" aria-label="Меню" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6h17m-17 6h17m-17 6h17"/></svg>
+      </button>
       <span class="top-divider" aria-hidden="true"></span>
+      <img width="31" height="31" class="insert-logo" src="./public/icons/insert.svg" alt="">
       <h1>Режимы резания</h1>
       <button id="saved" type="button" class="icon-btn" aria-label="Сохранённые режимы" title="Сохранённые режимы">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4-7 4V4.5a1 1 0 0 1 1-1z"/></svg>
@@ -30,9 +35,17 @@
 
     <main class="calculator" aria-label="Калькулятор режимов">
       <section class="selectors" aria-label="Инструмент, материал и операция">
-        <button id="tool" type="button" aria-label="Инструмент" aria-haspopup="dialog">TNMG160404-GF</button>
-        <select id="material" aria-label="Материал"><option>AISI 304</option></select>
-        <select id="operation" aria-label="Операция"><option>Точение</option></select>
+        <button id="tool" class="selector-card" type="button" aria-label="Инструмент" aria-haspopup="dialog">
+          <span class="selector-label">Пластина</span><span id="tool-caption" class="selector-value">TNMG160404-GF</span>
+        </button>
+        <label class="selector-card selector-native">
+          <span class="selector-label" aria-hidden="true">Материал</span><span id="material-caption" class="selector-value" aria-hidden="true">AISI 304</span>
+          <select id="material" aria-label="Материал"><option>AISI 304</option></select>
+        </label>
+        <label class="selector-card selector-native">
+          <span class="selector-label" aria-hidden="true">Операция</span><span id="operation-caption" class="selector-value" aria-hidden="true">Наружное точение</span>
+          <select id="operation" aria-label="Операция"><option>Наружное точение</option></select>
+        </label>
       </section>
       <section id="fields" class="fields" aria-label="Исходные параметры"></section>
       <section id="results" class="results" aria-label="Результаты расчёта" aria-live="polite"></section>

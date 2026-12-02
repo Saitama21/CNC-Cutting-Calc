@@ -34,4 +34,25 @@ with sync_playwright() as playwright:
     assert not draft['grade'] or draft['grade'] == 'PT8020A', draft['grade']
     assert all(c['min'] == 30 and c['max'] == 50 for c in draft['candidates'] if c['field'] == 'vc' and 'S' in c['groups'])
     print('Offline original label (draft):', draft['marking'], draft['chipbreaker'], draft['values'], 'grade:', draft['grade'] or 'manual')
+    prepared = page.evaluate("""async ({mod, data}) => {
+      const ocr = await import(mod);
+      const file = new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], {type:'image/jpeg'});
+      const original = await ocr.prepareLabelPreview(file);
+      const right = await ocr.prepareLabelPreview(file,{rotation:90});
+      const reset = await ocr.prepareLabelPreview(file,{rotation:0});
+      const corners = [[194,157],[384,158],[389,655],[210,658]].map(([x,y])=>({x:x/576,y:y/768}));
+      const selected = await ocr.recognizeLabel(file,{quad:corners});
+      return {size:[original.width,original.height], rotated:[right.width,right.height],
+        reset:[reset.width,reset.height], selected};
+    }""", {'mod':module,'data':photo})
+    assert prepared['rotated'] == prepared['size'][::-1]
+    assert prepared['reset'] == prepared['size']
+    selected = prepared['selected']
+    assert selected['requiresConfirmation']
+    assert not selected['manufacturer']
+    assert not selected['marking'] or selected['marking']=='TNMG160404-GF'
+    assert not selected['grade'] or selected['grade']=='PT8020A'
+    print('Offline original label with 4 manually selected corners (draft):',
+        selected['marking'] or 'manual', selected['grade'] or 'manual',
+        [(c['field'], c['min'], c['max'], c['groups']) for c in selected['candidates']])
     browser.close()

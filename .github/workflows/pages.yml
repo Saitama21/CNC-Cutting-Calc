@@ -1,0 +1,53 @@
+name: CNC Cutting Calc Pages
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [design/industrial]
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: 'Full SHA of the owner-approved main commit. Empty builds only.'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Verify, populate pinned OCR and package
+        run: |
+          npm run check
+          git diff --exit-code -- offline-assets.js
+          node src/ocr/vendor.mjs
+          CNC_BUILD_SHA="$GITHUB_SHA" node scripts/build-pages.mjs dist-pages
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist-pages
+  publish:
+    # Branch pushes and pull requests can build, but can never publish.
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: cnc-cutting-calc-pages-production
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy approved SHA to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

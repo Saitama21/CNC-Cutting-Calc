@@ -43,7 +43,7 @@ with sync_playwright() as p:
     page.locator("#tool").click(); page.get_by_role("button",name="Недавние",exact=True).click()
     expect(named).to_be_visible()
     page.get_by_role("button",name="Ручной режим").click()
-    expect(page.locator("#tool")).to_have_text("Без выбранной пластины")
+    expect(page.locator("#tool-caption")).to_have_text("Без выбранной пластины")
     expect(page.locator(".result-value").first).to_have_text("746")
     ctx.set_offline(True); page.reload()
     page.locator("#tool").click()

@@ -63,15 +63,21 @@ function calcInput(){
 }
 function dialog(title,body){$('dialog-title').textContent=title;$('dialog-body').replaceChildren(body);$('dialog-body').scrollTop=0;if(!$('dialog').open)$('dialog').showModal()}
 function showHelp(key){const h=helpContent(key,state);dialog(h.title,h.content)}
-function info(key,label){const x=el('button','ⓘ',{class:'info',type:'button','aria-label':'Справка: '+label});x.onclick=()=>showHelp(key);return x}
+function svg(paths){const ns='http://www.w3.org/2000/svg',icon=document.createElementNS(ns,'svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');for(const [d,attrs] of paths){const p=document.createElementNS(ns,'path');p.setAttribute('d',d);for(const [k,v] of Object.entries(attrs??{}))p.setAttribute(k,v);icon.append(p)}return icon}
+function info(key,label){const x=el('button',null,{class:'info',type:'button','aria-label':'Справка: '+label});x.append(svg([['M12 2.8a9.2 9.2 0 1 0 0 18.4 9.2 9.2 0 1 0 0-18.4Z M12 11v5.5 M12 7.5v.25']]));x.onclick=()=>showHelp(key);return x}
+function resultGlyph(i){return i===0?svg([['M21 6v5h-5 M3 18v-5h5 M4 10a8 8 0 0 1 14-4l3 5 M20 14a8 8 0 0 1-14 4l-3-5']]):svg([['M15 5l7 7-7 7z',{fill:'currentColor',stroke:'none'}],['M3 10v4 M7 10v4 M11 10v4']]);}
 function setSelect(select,items,selected){
  select.replaceChildren(...items.map(o=>el('option',o.label,{value:o.id})));select.value=selected;if(!select.value)select.value=items[0]?.id??'';
 }
 function renderSelectors(){
  const active=tool();
- $('tool').textContent=active.designation??active.label;$('tool').title=active.label;
+ $('tool-caption').textContent=active.designation??active.label;$('tool').title=active.label;
  setSelect($('material'),materials,state.material);
- setSelect($('operation'),operations.map(x=>({...x,label:x.id==='turn-rough'?'Точение':x.label})),state.operation);
+ setSelect($('operation'),operations,state.operation);
+ const operationName=op().id==='turn-rough'?'Наружное точение':op().label;
+ $('material-caption').textContent=material().label;
+ $('operation-caption').textContent=operationName;
+ $('operation').parentElement.dataset.operation=op().id;
 }
 function usedFields(){
  const base=[...op().fields];
@@ -112,11 +118,14 @@ function buildField(key,container){
  const m=limits(key), title=fieldLabel[key]??fieldMeta[key]?.label??key;
  const row=el('div',null,{class:'field'}),head=el('div',null,{class:'field-head'}),label=el('span',title,{class:'field-label'}),display=el('button',null,{type:'button',class:'field-value','aria-label':'Точный ввод: '+title});
  const slider=el('input',null,{type:'range',min:m.min,max:m.max,step:m.step,'aria-label':title}),scale=el('div',null,{class:'scale','aria-hidden':true});
- const mid=key==='diameter'&&m.min===10&&m.max===180?90:(m.min+m.max)/2;
- for(const n of [m.min,mid,m.max]){scale.append(el('span',fmt(n,key)))}
+ const span=m.max-m.min;
+ const mid=m.step>0?Number((m.min+Math.round(span/(2*m.step)+1e-12)*m.step).toFixed(10)):(m.min+m.max)/2;
+ for(const n of span>0&&mid>m.min&&mid<m.max?[m.min,mid,m.max]:[m.min,m.max]){
+  const tick=el('span',fmt(n,key));tick.style.setProperty('--tick',(span>0?100*(n-m.min)/span:0)+'%');scale.append(tick);
+ }
  head.append(label,info(key,title),display);row.append(head,slider,scale);container.append(row);
  display.onclick=()=>exactField(key);
- function value(){const n=number(state[key]);const v=Math.min(m.max,Math.max(m.min,n??m.min));slider.value=String(v);slider.style.setProperty('--fill',(100*(v-m.min)/(m.max-m.min||1))+'%');display.textContent=fmt(n,key)+(m.unit?' '+m.unit:'');}
+ function value(){const n=number(state[key]);const v=Math.min(m.max,Math.max(m.min,n??m.min));slider.value=String(v);const position=Number(slider.value),ratio=(position-m.min)/(m.max-m.min||1);slider.style.setProperty('--fill',(100*ratio)+'%');slider.style.setProperty('--offset',(ratio>0&&ratio<1?18*(.5-ratio):0)+'px');display.replaceChildren(el('span',fmt(n,key),{class:'field-number'}),document.createTextNode(' '),el('span',m.unit,{class:'field-unit'}));}
  slider.oninput=()=>{state[key]=Number(slider.value);value();refresh(true)};
  nodes[key]={display,slider,value};value();
 }
@@ -136,8 +145,9 @@ function refresh(persist=false){
  const fallback=[{label:'Обороты S',unit:'об/мин'},{label:'Подача '+state.feedMode,unit:''},{label:'Результат',unit:''},{label:'Мин. подача',unit:'мм/мин'}];
  const presentation=result.cards?.length?result.cards.slice(0,4):fallback;
  $('results').replaceChildren(...presentation.map((x,i)=>{
-  const card=el('section',null,{class:'result'+(i===0?' result-major':'')});const title=({0:state.mode==='G96'?'Скорость S':'Обороты S',1:op().id==='mill'?x.label:'Подача '+state.feedMode,3:x.unit==='мм/мин'?'Мин. подача':x.label})[i]??(x.label==='Съём по диаметру'?'Съём по Ø':x.label);
-  const h=el('div',null,{class:'result-head'});h.append(el('span',title,{class:'result-title'}),info(i===0?(state.mode==='G96'?'vc':'rpm'):i===1?(op().id==='mill'?'fz':op().family==='threading'?'threadLead':'feed'):i===2?({'Съём по диаметру':'deltaDiameter','Ход резьбы':'threadLead','Радиальный ход':'travel','Диаметр инструмента':'diameter','Припуск на сторону':'preDiameter','Эффективные зубья':'teeth'}[x.label]??'ap'):(x.unit==='мм/мин'?'vf':x.unit==='мин'?'time':'effectiveVc'),title),el('span',['⟳','▸','∅','»'][i],{'aria-hidden':'true',class:'result-glyph'}));
+  const card=el('section',null,{class:'result'+(i===0?' result-major':'')});const title=({0:state.mode==='G96'?'Скорость S':'Обороты S',1:op().id==='mill'?x.label:(state.feedMode==='G95'?'Подача F':'Подача G94'),3:x.unit==='мм/мин'?'Минутная подача':x.label})[i]??x.label;
+  const h=el('div',null,{class:'result-head'});h.append(el('span',title,{class:'result-title'}),info(i===0?(state.mode==='G96'?'vc':'rpm'):i===1?(op().id==='mill'?'fz':op().family==='threading'?'threadLead':'feed'):i===2?({'Съём по диаметру':'deltaDiameter','Ход резьбы':'threadLead','Радиальный ход':'travel','Диаметр инструмента':'diameter','Припуск на сторону':'preDiameter','Эффективные зубья':'teeth'}[x.label]??'ap'):(x.unit==='мм/мин'?'vf':x.unit==='мин'?'time':'effectiveVc'),title));
+  if(i<2){const glyph=resultGlyph(i);glyph.setAttribute('class','result-glyph');h.append(glyph);}
   card.append(h,el('strong',resultValue(x,i),{class:'result-value'}),el('span',x.unit??'',{class:'result-unit'}));return card;
  }));
  $('copy').disabled=!result.ok; const critical=(result.errors??[]), warnings=(result.warnings??[]);
@@ -207,6 +217,7 @@ $('dialog').addEventListener('click',e=>{if(e.target===$('dialog'))$('dialog').c
 $('tool').onclick=()=>void selector.open().catch(storageError);
 $('material').onchange=()=>{state.material=$('material').value;renderFields();refresh(true)};
 $('operation').onchange=()=>{state.operation=$('operation').value; if(!op().css&&state.mode==='G96')state.mode='G97';const previous=state.feedMode;state.feedMode=op().id==='mill'?'G94':'G95';if(previous==='G94'&&state.feedMode==='G95')state.feed=op().family==='threading'?defaults.feed:null; state.rpmInput=null;state.endDiameter=null;state.preDiameter=null;state.length=null;if(!canSelect(tool()))state.tool='manual'; renderSelectors();renderFields();refresh(true)};
+$('menu').onclick=()=>{const panel=el('div',null,{class:'dialog-stack dialog-menu'});for(const [label,action] of [['Подобрать пластину',()=>selector.open()],['Мой инструмент',()=>library.open()],['Сохранённые режимы',()=>screens.saved()],['Настройки',()=>screens.settings()],['Расчёт и допущения',()=>showNotices()]]){const button=el('button',label,{type:'button'});button.onclick=()=>void Promise.resolve().then(action).catch(storageError);panel.append(button);}dialog('Меню',panel);};
 $('toggle-mode').onclick=()=>screens.modes();
 $('copy').onclick=()=>void copy();$('saved').onclick=()=>void screens.saved().catch(storageError);$('settings').onclick=()=>void screens.settings().catch(storageError);
 renderSelectors();renderFields();refresh();

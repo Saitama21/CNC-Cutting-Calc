@@ -671,11 +671,55 @@ const officialRows = {
   ],
 };
 
+// B266B MC6100 (2024-12 revision), printed pages 37–38, PDF pages 38–39.
+const mc6100CuttingSource = "https://data.mmc-carbide.com/3717/3441/9079/B266B_MC6100_20241202Revised.pdf";
+// Each ID was chosen from the matching official SKU: negative insert,
+// exact grade and chipbreaker. Table values do not transfer by ISO shape.
+const mc6100ExternalRows = [
+  [["10635667","10638903"], "MC6125", "MA", "medium", "stable", 38, [250,390], [0.20,0.50], [0.30,4]],
+  [["10635667","10638903"], "MC6125", "MA", "medium", "general", 38, [250,390], [0.20,0.50], [0.30,4]],
+  [["10635667","10638903"], "MC6125", "MA", "medium", "unstable", 39, [250,390], [0.20,0.50], [0.30,4]],
+  [["10623831"], "MC6115", "MA", "medium", "stable", 38, [230,440], [0.20,0.50], [0.30,4]],
+  [["10638910"], "MC6125", "MP", "medium", "stable", 38, [250,390], [0.16,0.50], [0.30,4]],
+  [["10638910"], "MC6125", "MP", "medium", "general", 38, [250,390], [0.16,0.50], [0.30,4]],
+  [["10638910"], "MC6125", "MP", "medium", "unstable", 39, [250,390], [0.16,0.50], [0.30,4]],
+  [["10623886"], "MC6115", "MP", "medium", "stable", 38, [230,440], [0.16,0.50], [0.30,4]],
+  [["10623732","10623626","10622117"], "MC6115", "LP", "light", "stable", 38, [250,480], [0.10,0.40], [0.30,2]],
+  [["10623732","10623626","10622117"], "MC6115", "LP", "light", "general", 38, [250,480], [0.10,0.40], [0.30,2]],
+  [["10638873","10637234","10636688"], "MC6125", "LP", "light", "stable", 38, [275,425], [0.10,0.40], [0.30,2]],
+  [["10638873","10637234","10636688"], "MC6125", "LP", "light", "general", 38, [275,425], [0.10,0.40], [0.30,2]],
+  [["10638873","10637234","10636688"], "MC6125", "LP", "light", "unstable", 39, [275,425], [0.10,0.40], [0.30,2]],
+];
+const cutStateRu={stable:"стабильное резание",general:"обычное резание",unstable:"нестабильное резание"};
+const cutClassRu={light:"лёгкое резание",medium:"среднее резание"};
+function attachManufacturerEvidence(tool) {
+  if(tool.manufacturer!=="Mitsubishi Materials"||tool.designation?.[1]!=="N")return tool;
+  const evidence=mc6100ExternalRows.filter(([edps,grade,chipbreaker])=>
+    edps.includes(tool.id.slice(4))&&tool.grade===grade&&tool.chipbreaker===chipbreaker
+  ).map(([,grade,chipbreaker,cutClass,cuttingCondition,page,vc,feed,depth])=>({
+    materialClass:"Углеродистые и легированные стали (ISO P)",
+    hardnessHB:[180,280],operationScope:"external-turning",insertReliefDeg:0,
+    grade,chipbreaker,cutClass,cuttingCondition,vc,feed,depth,
+    source:mc6100CuttingSource+"#page="+page,
+  }));
+  if(!evidence.length)return tool;
+  const lines=evidence.filter((e,i,a)=>a.findIndex(x=>[x.vc,x.feed,x.depth].join("|")===[e.vc,e.feed,e.depth].join("|"))===i)
+     .map(e=>{
+       const conditions=evidence.filter(x=>[x.vc,x.feed,x.depth].join("|")===[e.vc,e.feed,e.depth].join("|"))
+          .map(x=>cutStateRu[x.cuttingCondition]).join(", ");
+       return cutClassRu[e.cutClass]+", "+conditions+": Vc "+e.vc.join("–")+" м/мин, Fn "+e.feed.join("–")+" мм/об, Ap "+e.depth.join("–")+" мм.";
+     });
+  return {...tool, manufacturerRanges:evidence,
+    sourceNote:"Карточка Mitsubishi Materials · EDP "+tool.id.slice(4)+". Численные данные отдельно подтверждены по таблице B266B MC6100 (PDF, стр. 38–39), только в её области применимости.",
+    notes:["Справочные диапазоны производителя: наружное точение отрицательной пластиной, углеродистые и легированные стали 180–280 HB.",...lines,
+      "В калькулятор не подставляются автоматически: общей группы P или названия стали недостаточно для подтверждения фактической твёрдости и условий.",tool.notes].filter(Boolean).join(" "),
+  };
+}
 export const tools = [
   reference,
   ...supplemental,
   ...Object.entries(officialRows).flatMap(([family,rows])=>rows.map(row=>mmc(row,family))),
-];
+].map(attachManufacturerEvidence);
 
 /** Filter the source data by exact known material grouping, never guess. */
 export function rangesFor(tool,material) {

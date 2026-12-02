@@ -1,11 +1,12 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 const asset=['index.html','manifest.webmanifest','sw.js'];
-const safe=/\.(?:js|json|css|svg|png|webp|wasm|gz|txt)$/;
+const safe=/\.(?:js|json|css|svg|png|ico|webp|wasm|gz|txt)$/;
 async function scan(folder) {
   for(const e of await readdir(folder,{withFileTypes:true}).catch(err=>err.code==='ENOENT'?[]:Promise.reject(err))){
     const p=folder+'/'+e.name;
-    if(e.isDirectory())await scan(p); else if(safe.test(p))asset.push(p);
+    if(e.isDirectory())await scan(p);
+    else if(safe.test(p)&&!(folder==='public/icons'&&/(?:master|preview|source)|^favicon\.svg$/i.test(e.name)))asset.push(p);
   }
 }
 for(const folder of ['src','data','public']) await scan(folder);

@@ -162,12 +162,16 @@ export function createScreens(ctx){
  }
  async function toolDetails(t,isUser,back=catalog){
   const p=shell();p.append(el('p',[t.manufacturer,t.grade,t.holder].filter(Boolean).join(' · ')));
-  const info=isUser?'Пользовательская запись. Точность данных проверяет владелец.':t.status==='package-verified'?'Диапазоны сверены с этикеткой пользователя.':(Object.keys(t.ranges??{}).length?'Подтверждены только указанные диапазоны.':'Маркировка и сплав подтверждены, режимы не подтверждены.');
+  const info=isUser?'Пользовательская запись. Точность данных проверяет владелец.':t.status==='package-verified'?'Диапазоны сверены с этикеткой пользователя.':(t.manufacturerRanges?.length?'Диапазоны изготовителя подтверждены только для указанных условий.':Object.keys(t.ranges??{}).length?'Подтверждены только указанные диапазоны.':'Маркировка и сплав подтверждены, режимы не подтверждены.');
   p.append(el('p',t.sourceNote??info));
   for(const [g,r] of Object.entries(t.ranges??{}))p.append(el('p',g+': '+Object.entries(r).map(([k,v])=>k+' '+v.join('–')).join(' · ')));
   if(t.source&&/^https:\/\//.test(t.source))p.append(el('a','Источник производителя',{href:t.source,target:'_blank',rel:'noopener noreferrer'}));
   if(t.image&&/^public\/assets\/[a-z0-9-]+\.webp$/.test(t.image))p.append(el('img',null,{src:new URL('../../'+t.image,import.meta.url).href,alt:'Этикетка с маркировкой и диапазонами TNMG160404-GF PT8020A',class:'saved-photo'}));
   if(t.notes)p.append(el('p',t.notes));
+  if(!isUser){
+   const docs=[...new Set([...(t.manufacturerRanges??[]).map(x=>x.source),t.publishedExample?.source].filter(x=>typeof x==='string'&&/^https:\/\//.test(x)))];
+   if(docs.length){const section=el('details');section.append(el('summary','Источники диапазонов и примеров'));docs.forEach((url,i)=>{const row=el('p');row.append(el('a','Технический источник '+(i+1),{href:url,target:'_blank',rel:'noopener noreferrer'}));section.append(row)});p.append(section);}
+  }
   for(const holder of holders.filter(h=>h.id===t.holderId||h.linkedToolIds.includes(t.id)))p.append(b('Державка '+holder.label,()=>holderDetails(holder,()=>toolDetails(t,isUser,back),t)));
   await showPhoto(p,t.photoId);
   if(ctx.canSelect(t))p.append(b('Выбрать в калькуляторе',()=>{if(ctx.chooseTool(t.id))ctx.close()}));
@@ -224,21 +228,70 @@ export function createScreens(ctx){
   const cam=field(p,'camera','Снять камерой','',{type:'file',accept:'image/*',capture:'environment'});
   const pick=field(p,'gallery','Выбрать из галереи','',{type:'file',accept:'image/*'});
   const text=el('textarea',null,{rows:5,placeholder:'Маркировка и диапазоны для проверки'});const notes=el('div',null,{class:'dialog-stack'});
-  let attached=null, parsed=null, running=false;
+  let attached=null, parsed=null, busy=false, sourceCanvas=null;
+  const photoPanel=el('section',null,{class:'ocr-photo-panel',hidden:'','aria-label':'Область этикетки'});
+  const rotation=field(photoPanel,'ocr-rotation','Повернуть фото','0',{choices:[['0','Без поворота'],['90','90° вправо'],['180','180°'],['270','90° влево']]});
+  const hint=el('p',null,{role:'status'}),stage=el('div');
+  const cornerNames=['верхний левый','верхний правый','нижний правый','нижний левый'];
+  const coords=el('details');coords.append(el('summary','Задать углы в процентах с клавиатуры'));
+  const points=cornerNames.map((label,i)=>[field(coords,'ocr-x-'+i,label+' · X (0–100)','',{inputmode:'decimal'}),field(coords,'ocr-y-'+i,label+' · Y (0–100)','',{inputmode:'decimal'})]);
+  for(const pair of points)for (const x of pair)x.placeholder='Не задан';
+  const repaint=()=>{
+   if(!sourceCanvas)return;
+   const canvas=el('canvas',null,{'aria-label':'Фото этикетки. Коснитесь четырёх углов по порядку.'});
+   const scale=Math.min(1,720/sourceCanvas.width,700/sourceCanvas.height);
+   canvas.width=Math.round(sourceCanvas.width*scale);canvas.height=Math.round(sourceCanvas.height*scale);
+   canvas.style.cssText='display:block;max-width:100%;height:auto;margin-inline:auto;border-radius:6px;cursor:crosshair';
+   const d=canvas.getContext('2d'); d.drawImage(sourceCanvas,0,0,canvas.width,canvas.height);
+   const current=points.map(p=>p.map(x=>number(x.value))).flatMap(([x,y],i)=>x!==null&&y!==null&&x>=0&&x<=100&&y>=0&&y<=100?[[x*canvas.width/100,y*canvas.height/100,i]]:[]);
+   const size=Math.max(9,Math.floor(canvas.width/55));
+   if(current.length){
+    d.lineWidth=2;d.strokeStyle='#ffca26';d.beginPath();
+    current.forEach(([x,y],i)=>i?d.lineTo(x,y):d.moveTo(x,y));if(current.length===4)d.closePath();d.stroke();
+    for(const [x,y,i] of current){d.fillStyle='#20272d';d.beginPath();d.arc(x,y,size,0,Math.PI*2);d.fill();d.stroke();d.fillStyle='#fff';d.font='bold '+size+'px sans-serif';d.textAlign='center';d.textBaseline='middle';d.fillText(String(i+1),x,y);}
+   }
+   hint.textContent=current.length===4?'Заданы четыре угла. Распознавание выпрямит область этикетки.':'Автоматически: оставьте углы пустыми. Вручную: по порядку отметьте четыре угла этикетки (1 ↑←, 2 ↑→, 3 ↓→, 4 ↓←). Задано '+current.length+'/4.';
+   canvas.onclick=e=>{
+    if(busy)return;
+    const i=points.findIndex(pair=>pair.some(x=>!x.value.trim()));if(i<0)return;
+    const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return;
+    const clamp=v=>String(Math.round(Math.max(0,Math.min(100,v))*100)/100);
+    points[i][0].value=clamp(100*(e.clientX-rect.left)/rect.width);points[i][1].value=clamp(100*(e.clientY-rect.top)/rect.height);repaint();
+   };
+   stage.replaceChildren(canvas);
+  };
+  for(const pair of points)for(const input of pair)input.onchange=repaint;
+  function clearPoints(){for(const pair of points)for(const input of pair)input.value='';repaint()}
   const progress=e=>{const percent=Number(e?.progress??e);status.textContent=Number.isFinite(percent)?'OCR: '+Math.round(percent*(percent<=1?100:1))+'%':'Подготовка локального OCR…'};
   function check(r){parsed=r;notes.replaceChildren(el('p','Проверьте распознанные поля. Ничего не сохранено.'));
    for(const w of r.warnings??[])notes.append(el('small',String(w)));
    if(r.marking||r.grade||r.manufacturer||r.chipbreaker)notes.append(el('p',[r.marking,r.grade,r.manufacturer,r.chipbreaker].filter(Boolean).join(' · ')));
    if(r.candidates?.length){const list=el('ul');for(const c of r.candidates)list.append(el('li',c.field.toUpperCase()+': '+c.min+'–'+c.max+(c.unit?' '+c.unit:'')+' · '+(c.groups?.join(', ')||'группа не указана')));notes.append(list)}
   }
-  const detect=async file=>{
-    if(!file||running)return;running=true;cam.disabled=pick.disabled=true;attached=file;parsed=null;text.value='';notes.replaceChildren();status.textContent='Распознавание…';
-    try{const r=await ctx.recognizeLabel(file,{onProgress:progress});text.value=r.text??'';check(r);status.textContent='Проверьте распознанное по упаковке.'}
-    catch(e){status.textContent=(e.message??'OCR недоступен')+' Доступен ручной ввод.'}finally{running=false;cam.disabled=pick.disabled=false}
+  const reset=b('Сбросить углы',clearPoints);
+  function lock(yes){busy=yes;cam.disabled=pick.disabled=rotation.disabled=reset.disabled=yes;readButton.disabled=yes||!sourceCanvas;for(const pair of points)for(const input of pair)input.disabled=yes}
+  const readButton=b('Распознать фото',async()=>{
+   if(!attached||busy)return;
+   const inputs=points.flat(), any=inputs.some(input=>input.value.trim());
+   if(any&&inputs.some(input=>{const v=number(input.value);return v===null||v<0||v>100;}))throw new Error('Заполните все четыре угла числами от 0 до 100 или сбросьте их.');
+   const quad=any?points.map(([x,y])=>({x:number(x.value)/100,y:number(y.value)/100})):undefined;
+   lock(true);status.textContent='Распознавание…';parsed=null;text.value='';notes.replaceChildren();
+   try{const r=await ctx.recognizeLabel(attached,{rotation:Number(rotation.value),quad,onProgress:progress});text.value=r.text??'';check(r);status.textContent='Проверьте распознанное по упаковке.'}
+   catch(e){status.textContent=(e.message??'OCR недоступен')+' Доступен ручной ввод.'}finally{lock(false)}
+  },{disabled:''});
+  photoPanel.append(hint,stage,coords,reset,readButton);
+  const prepare=async (file,first=false)=>{
+   if(!file||busy)return;
+   lock(true);attached=file;sourceCanvas=null;parsed=null;text.value='';notes.replaceChildren();status.textContent='Открываю фото…';
+   if(first)rotation.value='0';clearPoints();stage.replaceChildren();
+   try{const {prepareLabelPreview}=await import('../ocr/index.js');sourceCanvas=await prepareLabelPreview(file,{rotation:Number(rotation.value)});photoPanel.hidden=false;repaint();
+    status.textContent='Можно распознать сразу или настроить область и поворот.'}
+   catch(e){photoPanel.hidden=true;status.textContent=(e.message??'Не удалось открыть фото')+' Доступен ручной ввод.'}
+   finally{lock(false)}
   };
-  cam.onchange=()=>void detect(cam.files[0]);pick.onchange=()=>void detect(pick.files[0]);
-  p.append(status,b('Подготовить OCR офлайн',async()=>{await ctx.prepareOfflineOCR({onProgress:progress});status.textContent='Локальные языковые данные загружены.'}),text,b('Разобрать текст',()=>check(ctx.parseLabel(text.value))),notes,b('Проверить поля вручную',()=>{
-   if(running)throw new Error('Дождитесь завершения распознавания или вернитесь назад.');
+  cam.onchange=()=>void prepare(cam.files[0],true);pick.onchange=()=>void prepare(pick.files[0],true);rotation.onchange=()=>void prepare(attached);
+  p.append(status,photoPanel,b('Подготовить OCR офлайн',async()=>{await ctx.prepareOfflineOCR({onProgress:progress});status.textContent='Локальные языковые данные загружены.'}),text,b('Разобрать текст',()=>check(ctx.parseLabel(text.value))),notes,b('Проверить поля вручную',()=>{
+   if(busy)throw new Error('Дождитесь обработки фотографии или вернитесь назад.');
    const r=text.value.trim()?ctx.parseLabel(text.value):parsed;
    const ranges={};
    for(const group of ocrGroups){

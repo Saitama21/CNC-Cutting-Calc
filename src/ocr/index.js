@@ -9,6 +9,7 @@ const LOAD_TIMEOUT = 45000;
 const OCR_TIMEOUT = 120000;
 const MAX_INPUT = 25 * 1024 * 1024;
 const MAX_PIXELS = 2_500_000;
+const MAX_CANVAS_SIDE = 4096;
 const GROUP_MAP = {Р:'P',М:'M',К:'K',Н:'H'};
 const digits='(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)';
 const inline = new RegExp(`(${digits})\\s*(?:-|–|—|−|…|\\.{2,3}|до|\\bto\\b)\\s*(${digits})`,'i');
@@ -167,7 +168,40 @@ export function prepareOfflineOCR({onProgress=()=>{}}={}) {
   })().finally(()=>{packPromise=null;});
   return packPromise;
 }
-async function decode(file) {
+const pointInFrame=point=>point&&['x','y'].every(axis=>typeof point[axis]==='number'&&Number.isFinite(point[axis])&&point[axis]>=0&&point[axis]<=1);
+const rotationAngle = rotation => {
+  if (![0,90,180,270].includes(rotation)) throw new RangeError('Поворот фото должен быть 0°, 90°, 180° или 270°.');
+  return rotation*Math.PI/180;
+};
+
+/** Project normalized output coordinates back onto the four source corners TL, TR, BR, BL. */
+export function labelPerspective(quad) {
+  if (!Array.isArray(quad)||quad.length!==4||!quad.every(pointInFrame)) {
+    throw new RangeError('Выберите четыре угла этикетки внутри фото.');
+  }
+  for(let i=0;i<4;i++){
+    const p=quad[i],q=quad[(i+1)%4],r=quad[(i+2)%4];
+    const cross=(q.x-p.x)*(r.y-q.y)-(q.y-p.y)*(r.x-q.x);
+    if(cross<.0004 || Math.hypot(q.x-p.x,q.y-p.y)<.02) {
+      throw new RangeError('Укажите углы по порядку: верхний левый, верхний правый, нижний правый, нижний левый.');
+    }
+  }
+  const [p0,p1,p2,p3]=quad;
+  const dx1=p1.x-p2.x,dx2=p3.x-p2.x,dx3=p0.x-p1.x+p2.x-p3.x;
+  const dy1=p1.y-p2.y,dy2=p3.y-p2.y,dy3=p0.y-p1.y+p2.y-p3.y;
+  const det=dx1*dy2-dx2*dy1;
+  const g=(dx3*dy2-dx2*dy3)/det,h=(dx1*dy3-dx3*dy1)/det;
+  const a=p1.x-p0.x+g*p1.x,b=p3.x-p0.x+h*p3.x;
+  const d=p1.y-p0.y+g*p1.y,e=p3.y-p0.y+h*p3.y;
+  return (u,v)=>{
+    const z=1+g*u+h*v;
+    return {x:(a*u+b*v+p0.x)/z,y:(d*u+e*v+p0.y)/z};
+  };
+}
+
+/** Local preview; no model downloads, network or upload. Rotation is clockwise. */
+export async function prepareLabelPreview(file,{rotation=0}={}) {
+  const angle=rotationAngle(rotation);
   if (!file || !(file instanceof Blob) || file.size===0 || file.size>MAX_INPUT || !/^image\/(?:png|jpeg|webp|avif|heic|heif)$/i.test(file.type)) {
     throw new TypeError('Выберите фото PNG, JPEG, WebP, AVIF или HEIC (до 25 МБ).');
   }
@@ -181,26 +215,68 @@ async function decode(file) {
     }),LOAD_TIMEOUT,'Не удалось прочитать фото.');
     const pixels=image.naturalWidth*image.naturalHeight;
     if (!pixels) throw new Error('На фото нет изображения.');
-    const scale=Math.min(1,Math.sqrt(MAX_PIXELS/pixels));
+    const scale=Math.min(1,Math.sqrt(MAX_PIXELS/pixels),MAX_CANVAS_SIDE/Math.max(image.naturalWidth,image.naturalHeight));
     const canvas=document.createElement('canvas');
-    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    const width=Math.max(1,Math.round(image.naturalWidth*scale));
+    const height=Math.max(1,Math.round(image.naturalHeight*scale));
+    canvas.width=rotation%180?height:width;
+    canvas.height=rotation%180?width:height;
     const ctx=canvas.getContext('2d',{alpha:false});
     if(!ctx) throw new Error('Браузер не поддерживает обработку изображения.');
     ctx.fillStyle='#fff';
     ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.drawImage(image,0,0,canvas.width,canvas.height);
+    ctx.translate(canvas.width/2,canvas.height/2);
+    ctx.rotate(angle);
+    ctx.drawImage(image,-width/2,-height/2,width,height);
     return canvas;
   } finally { URL.revokeObjectURL(url); }
 }
+function selectedArea(canvas,crop,quad) {
+  if(crop && quad) throw new RangeError('Выберите рамку или четыре угла, не оба варианта.');
+  if(!crop && !quad) return canvas;
+  const target=document.createElement('canvas'),w=canvas.width,h=canvas.height;
+  if(crop){
+    const {x,y,width,height}=crop;
+    if(!pointInFrame(crop)||!Number.isFinite(width)||!Number.isFinite(height)
+       ||width<.02||height<.02||x+width>1.0000000001||y+height>1.0000000001) {
+      throw new RangeError('Рамка должна быть внутри фото и охватывать этикетку.');
+    }
+    target.width=Math.max(1,Math.round(w*width));
+    target.height=Math.max(1,Math.round(h*height));
+    target.getContext('2d',{alpha:false}).drawImage(canvas,w*x,h*y,w*width,h*height,0,0,target.width,target.height);
+    return target;
+  }
+  const project=labelPerspective(quad);
+  const edge=(a,b)=>Math.hypot((quad[a].x-quad[b].x)*w,(quad[a].y-quad[b].y)*h);
+  const targetW=Math.max(edge(0,1),edge(3,2)),targetH=Math.max(edge(0,3),edge(1,2));
+  const scale=Math.min(1,Math.sqrt(MAX_PIXELS/(targetW*targetH)),MAX_CANVAS_SIDE/Math.max(targetW,targetH));
+  const pw=target.width=Math.max(2,Math.round(targetW*scale)),ph=target.height=Math.max(2,Math.round(targetH*scale));
+  const ctx=target.getContext('2d',{alpha:false});
+  const src=canvas.getContext('2d').getImageData(0,0,w,h).data;
+  const image=ctx.createImageData(pw,ph);
+  for(let v=0;v<ph;v++) for(let u=0;u<pw;u++){
+    const p=project(u/(pw-1),v/(ph-1));
+    const x=Math.max(0,Math.min(w-1,p.x*(w-1))),y=Math.max(0,Math.min(h-1,p.y*(h-1)));
+    const x0=Math.floor(x),y0=Math.floor(y),x1=Math.min(x0+1,w-1),y1=Math.min(y0+1,h-1);
+    const tx=x-x0,ty=y-y0,k=(v*pw+u)*4;
+    const i00=(y0*w+x0)*4,i10=(y0*w+x1)*4,i01=(y1*w+x0)*4,i11=(y1*w+x1)*4;
+    for(let c=0;c<3;c++) {
+      image.data[k+c]=(1-ty)*((1-tx)*src[i00+c]+tx*src[i10+c])+ty*((1-tx)*src[i01+c]+tx*src[i11+c]);
+    }
+    image.data[k+3]=255;
+  }
+  ctx.putImageData(image,0,0);
+  return target;
+}
+
 // The portrait crop is a secondary read, not a substitute for the full photo.
-function centeredDraft(canvas, tight=false) {
+function centeredDraft(canvas, tight=false, whole=false) {
   const portrait=canvas.width/canvas.height<0.88;
-  const trim=portrait && canvas.width>=700;
+  const trim=!whole && portrait && canvas.width>=700;
   const [x,y,w,h]=!trim?[0,0,1,1]:tight?[.353,.224,.32,.621]:[.335,.199,.35,.66];
   const target=document.createElement('canvas');
   const cropWidth=canvas.width*w, cropHeight=canvas.height*h;
-  const scale=Math.min(2,Math.sqrt(MAX_PIXELS/(cropWidth*cropHeight)));
+  const scale=Math.min(2,Math.sqrt(MAX_PIXELS/(cropWidth*cropHeight)),MAX_CANVAS_SIDE/Math.max(cropWidth,cropHeight));
   target.width=Math.round(cropWidth*scale);
   target.height=Math.round(cropHeight*scale);
   const c=target.getContext('2d',{willReadFrequently:true});
@@ -224,8 +300,8 @@ function centeredDraft(canvas, tight=false) {
   return target;
 }
 
-export async function recognizeLabel(file,{onProgress=()=>{}}={}) {
-  const canvas=await decode(file);
+export async function recognizeLabel(file,{onProgress=()=>{},rotation=0,crop,quad}={}) {
+  const canvas=selectedArea(await prepareLabelPreview(file,{rotation}),crop,quad);
   await prepareOfflineOCR({onProgress});
   const engine=await loadEngine();
   let worker;
@@ -258,12 +334,12 @@ export async function recognizeLabel(file,{onProgress=()=>{}}={}) {
       if(Date.now()-started>=OCR_TIMEOUT) return;
       try{
         await worker.setParameters({tessedit_pageseg_mode:mode});
-        const alt=await read(centeredDraft(canvas,tight),'contrast');
+        const alt=await read(centeredDraft(canvas,tight,Boolean(crop||quad)),'contrast');
         if(evidence(alt)) reads.push(alt);
       }catch{/* keep the already-completed reading */}
     };
     await tryPass('6',false);
-    if(canvas.width>=700 && canvas.width/canvas.height<.88 && !reads.some(d=>d.marking)) await tryPass('11',true);
+    if(!crop && !quad && canvas.width>=700 && canvas.width/canvas.height<.88 && !reads.some(d=>d.marking)) await tryPass('11',true);
     if(reads.length===1) return full;
     const merged=parseLabel(reads.map(d=>d.text).filter(Boolean).join('\n\n'));
     return {...merged,confidence:Math.min(...reads.map(d=>d.confidence)),ocrVariant:'full+contrast'};

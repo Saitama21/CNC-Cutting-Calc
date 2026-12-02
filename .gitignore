@@ -4,3 +4,6 @@ __pycache__/
 playwright-report/
 test-results/
 /vendor/ocr/
+
+/dist-pages/
+/dist-pages.building/

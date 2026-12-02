@@ -4,7 +4,7 @@ from uuid import uuid4
 from playwright.sync_api import sync_playwright, expect
 from pathlib import Path
 URL=os.getenv('CNC_TEST_URL','http://localhost:4173/')
-FIXTURE=Path(__file__).resolve().parents[2]/'public/icons/icon-192.png'
+FIXTURE=Path(__file__).resolve().parents[2]/'public/icons/cnc-calc-v2-192.png'
 with sync_playwright() as p:
  opts={'executable_path':os.environ['CHROMIUM_PATH']} if os.getenv('CHROMIUM_PATH') else {}
  b=p.chromium.launch(**opts)

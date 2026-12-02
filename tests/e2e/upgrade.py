@@ -32,22 +32,22 @@ with sync_playwright() as p:
     page=ctx.new_page()
     server,prior=serve(base)
     try:
-        assert prior=='0.1.2',prior
+        assert prior==os.environ.get('CNC_UPGRADE_FROM','0.1.2'),prior
         page.goto(url)
         page.wait_for_function("!!navigator.serviceWorker.controller")
         expect(page.locator(".result-value").first).to_have_text("746")
-        page.evaluate("""async()=>{const {openStorage}=await import('./src/storage/index.js');const db=await openStorage();const d={id:'old-tool',label:'Старый инструмент',type:'turning'};await db.put('tools',d);await db.put('modes',{id:'old-mode',name:'Старый режим',input:{diameter:32}});await db.put('history',{id:'old-hist',label:'Старый журнал',input:{diameter:32}});return (await caches.keys()).find(k=>k.startsWith('cnc-cutting-calc:/'))}""")
+        old_cache=page.evaluate("""async()=>{const {openStorage}=await import('./src/storage/index.js');const db=await openStorage();const d={id:'old-tool',label:'Старый инструмент',type:'turning'};await db.put('tools',d);await db.put('modes',{id:'old-mode',name:'Старый режим',input:{diameter:32}});await db.put('history',{id:'old-hist',label:'Старый журнал',input:{diameter:32}});return (await caches.keys()).find(k=>k.startsWith('cnc-cutting-calc:/'))}""")
     finally: close(server)
     server,version=serve(new)
     try:
-        assert version.startswith('0.2.'),version
+        assert version.startswith(os.environ.get("CNC_UPGRADE_TARGET","0.2.")) and version!=prior,version
         # A normal open or reload performs the byte-for-byte SW update check.
         page.reload()
         page.evaluate("""async()=>{const r=await navigator.serviceWorker.getRegistration();await r.update()}""")
-        page.wait_for_function("""async()=>{const controller=navigator.serviceWorker.controller;if(!controller)return false;
+        page.wait_for_function("""async(old)=>{const controller=navigator.serviceWorker.controller;if(!controller)return false;
           const {port1,port2}=new MessageChannel();return new Promise(resolve=>{let timer=setTimeout(()=>{port1.close();resolve(false)},350);
-          port1.onmessage=e=>{clearTimeout(timer);port1.close();resolve(typeof e.data==='string' && e.data.length>0)};
-          controller.postMessage('cnc-build-version',[port2]);});}""")
+          port1.onmessage=e=>{clearTimeout(timer);port1.close();resolve(typeof e.data==='string' && e.data.length>0 && !old.endsWith(':'+e.data))};
+          controller.postMessage('cnc-build-version',[port2]);});}""",arg=old_cache)
         page.goto(url+'?updated=1')
         expect(page.locator('button#tool')).to_be_visible()
         page.locator('#tool').click()
@@ -60,5 +60,5 @@ with sync_playwright() as p:
         page.get_by_role('button',name='История',exact=True).click()
         expect(page.get_by_text('Старый журнал',exact=True)).to_be_visible()
         assert len(page.evaluate("async()=> (await caches.keys()).filter(k=>k.startsWith('cnc-cutting-calc:/'))"))==1
-        print('PASS: 0.1.2 →',version,'actual service-worker refresh, offline reload, historical calculations, saved modes and tools retained.')
+        print('PASS:',prior,'→',version,'actual service-worker refresh, offline reload, historical calculations, saved modes and tools retained.')
     finally: close(server)

@@ -1,11 +1,19 @@
 {
-  "id":"./", "name":"CNC Cutting Calc — Режимы резания","short_name":"Режимы ЧПУ","lang":"ru",
-  "start_url":"./","scope":"./","display":"standalone","orientation":"any",
-  "background_color":"#e7e9eb","theme_color":"#2b3036",
-  "description":"Локальный калькулятор режимов резания для CNC и ShopTurn.",
-  "icons":[
-    {"src":"./public/icons/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
-    {"src":"./public/icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
-    {"src":"./public/icons/maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  "id": "./",
+  "name": "CNC Cutting Calc",
+  "short_name": "CNC Calc",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#e7e9eb",
+  "theme_color": "#2b3036",
+  "description": "Локальный калькулятор режимов резания для CNC и ShopTurn.",
+  "icons": [
+    {"src":"./public/icons/cnc-calc-v2-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"./public/icons/cnc-calc-v2-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"./public/icons/cnc-calc-v2-maskable-192.png","sizes":"192x192","type":"image/png","purpose":"maskable"},
+    {"src":"./public/icons/cnc-calc-v2-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
   ]
 }

@@ -30,3 +30,18 @@ test('suggests only an exact unambiguous chipbreaker suffix and rejects truncate
   assert.equal(parseLabel('TNMG160404').chipbreaker,'');
   assert.deepEqual(parseLabel('Vc 1-5O\nFn 0,05–0,15мм/об').values,{fn:[.05,.15]});
 });
+
+test('perspective maps all four corners and the correct projective center',async()=>{
+  const {labelPerspective}=await import('../../src/ocr/index.js');
+  const q=[{x:.2,y:.1},{x:.8,y:.1},{x:.9,y:.9},{x:.1,y:.9}];
+  const p=labelPerspective(q);
+  for(const [i,[u,v]] of [[0,0],[1,0],[1,1],[0,1]].entries()){
+    assert.ok(Math.abs(p(u,v).x-q[i].x)<1e-10);
+    assert.ok(Math.abs(p(u,v).y-q[i].y)<1e-10);
+  }
+  assert.ok(Math.abs(p(.5,.5).x-.5)<1e-10);
+  assert.ok(Math.abs(p(.5,.5).y-31/70)<1e-10);
+  assert.throws(()=>labelPerspective([q[0],q[2],q[1],q[3]]),RangeError);
+  assert.throws(()=>labelPerspective([q[0],{x:1.1,y:0},q[2],q[3]]),RangeError);
+  assert.throws(()=>labelPerspective([q[0],q[0],q[0],q[0]]),RangeError);
+});

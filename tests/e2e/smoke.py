@@ -12,7 +12,7 @@ with sync_playwright() as p:
     page.on('response',lambda r: errors.append(f'HTTP {r.status}: {r.url}') if r.status>=400 and r.url.startswith(URL) else None)
     page.goto(URL)
     expect(page.locator('.result-value')).to_have_text(['746','0.10','0.60','74.6'])
-    page.wait_for_function('!!navigator.serviceWorker.controller')
+    page.wait_for_function('() => Boolean(navigator.serviceWorker.controller)')
     page.get_by_role('button',name='Точный ввод: Диаметр D').click()
     page.locator('#dialog input').fill('185,5')
     page.get_by_role('button',name='Применить').click()

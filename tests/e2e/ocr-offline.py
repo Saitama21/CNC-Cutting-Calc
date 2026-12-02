@@ -17,7 +17,7 @@ with sync_playwright() as playwright:
     context = browser.new_context()
     page = context.new_page()
     page.goto(url)
-    page.wait_for_function('!!navigator.serviceWorker.controller')
+    page.wait_for_function('() => Boolean(navigator.serviceWorker.controller)')
     module = url.rstrip('/') + '/src/ocr/index.js'
     page.evaluate('async (mod) => (await import(mod)).prepareOfflineOCR()', module)
     context.set_offline(True)

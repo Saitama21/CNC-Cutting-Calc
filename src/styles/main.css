@@ -421,7 +421,10 @@ input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top:
 .calculator:has(.extra-fields, #status:not([hidden])) .result { min-height: clamp(86px,11.2dvh,97px); }
 .calculator:has(.extra-fields) .extra-fields { margin-block: 0 4px; }
 .selectors #tool { white-space: normal; overflow: visible; text-overflow: clip; }
-.calculator { gap:clamp(10px,1.66dvh,14px); }
+/* Measured against the flat 393 × 852 reference; do not consume the
+   deliberate clearance set by the fixed Dock geometry. */
+.calculator { gap:clamp(10px,1.72dvh,14.75px); }
+.results { row-gap:clamp(6px,.92dvh,8px); }
 .selectors #tool { background: linear-gradient(147deg,#f9f9fa,#f0f1f3); border-radius: 9px; }
 .selector-native[data-operation="turn-rough"] #operation-caption {
   inline-size: calc(100% / .92); transform:scaleX(.92); transform-origin:left center;

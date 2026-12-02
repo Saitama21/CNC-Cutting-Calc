@@ -15,6 +15,10 @@ self.addEventListener('activate',e=>e.waitUntil((async()=>{
 })()));
 self.addEventListener('message',e=>{
   if(e.data==='cnc-build-version')e.ports[0]?.postMessage(self.CNC_ASSET_VERSION);
+  if(e.data==='cnc-offline-readiness'&&e.ports[0])e.waitUntil((async()=>{
+    const ready=await Promise.all([...allow].map(url=>caches.match(url,{cacheName}).catch(()=>null)));
+    e.ports[0].postMessage({state:ready.every(r=>r?.ok)?'ready':'missing'});
+  })());
 });
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);

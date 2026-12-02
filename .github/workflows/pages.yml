@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       approved_sha:
-        description: 'Full SHA of the owner-approved main commit. Empty builds only.'
+        description: 'Exact SHA to publish: design/industrial for test, main for accepted production. Empty builds only.'
         required: false
         type: string
 permissions:
@@ -33,13 +33,21 @@ jobs:
         with:
           path: dist-pages
   publish:
-    # Branch pushes and pull requests can build, but can never publish.
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha }}
+    # A normal push/PR only builds. The exact marker is the deliberate one-off
+    # test bootstrap while the workflow is not on the default branch.
+    # Final production still requires the existing exact-SHA manual main gate.
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/design/industrial') &&
+        inputs.approved_sha == github.sha) ||
+      (github.event_name == 'push' &&
+        github.ref == 'refs/heads/design/industrial' &&
+        startsWith(github.event.head_commit.message, 'Pages test: publish audited mobile preview'))
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
-      group: cnc-cutting-calc-pages-production
+      group: cnc-cutting-calc-pages
       cancel-in-progress: false
     permissions:
       pages: write
@@ -48,6 +56,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy approved SHA to GitHub Pages
+      - name: Deploy selected SHA to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

@@ -1,5 +1,6 @@
 import { holderCatalog as holders, decodeHolder, checkHolderFit } from '../../data/holders.js';
 import { reviseSavedMode } from './library.js';
+import { offlineReadiness } from '../offline.js';
 import { photoRecord } from '../storage/index.js';
 export function createScreens(ctx){
  const {el,dialog,number}=ctx;
@@ -102,9 +103,29 @@ export function createScreens(ctx){
   }
   q.oninput=draw;draw();dialog('Режимы и история',p);
  }
+ function offlinePanel(){
+  const section=el('section',null,{'aria-label':'Автономный режим'}), summary=el('p','Проверяю автономный режим…',{'role':'status'});
+  const labels={
+   ready:'готово без сети',missing:'не все файлы сохранены',pending:'ещё не активировано',
+   unavailable:'браузер не поддерживает',unknown:'пока не подтверждено',
+  };
+  async function read(){
+   summary.textContent='Проверяю автономный режим…';
+   try{
+    const s=await offlineReadiness();
+    summary.textContent='Калькулятор: '+labels[s.core]+'. OCR: '+(s.ocr==='missing'?'пакет не загружен полностью':labels[s.ocr])+'.';
+    const action=section.querySelector('[data-cache-tip]');
+    action.textContent=s.core==='ready'?'': 'Откройте приложение с интернетом и проверьте статус после загрузки.';
+   }catch{summary.textContent='Не удалось проверить автономную готовность.'}
+  }
+  section.append(summary,el('small','',{'data-cache-tip':''}),el('div',null,{class:'dialog-actions'}));
+  section.lastChild.append(b('Проверить офлайн-готовность',read));
+  void read();return section;
+ }
  async function settings(){
   if(!ctx.db)throw new Error('Хранилище пока недоступно.');
   const p=shell(), selector=field(p,'profile','Профиль станка',ctx.state.profile.id,{choices:[ctx.profiles.find(x=>x.id===ctx.defaultProfile.id)??ctx.defaultProfile,...ctx.profiles.filter(x=>x.id!==ctx.defaultProfile.id)].map(x=>[x.id,x.label])});
+  p.append(offlinePanel());
   selector.onchange=()=>{ctx.state.profile=ctx.profiles.find(x=>x.id===selector.value)??{...ctx.defaultProfile};ctx.afterChange();void settings()};
   p.append(el('p',(ctx.state.profile.controller||'Стойка не указана')+' · '+(ctx.state.profile.wcs||'G54')),b('Добавить профиль',()=>profileForm()),b('Задать ограничения профиля',()=>profileForm(ctx.state.profile)),b('Справочник инструментов',catalog),b('База державок',holderCatalog),b('Мой инструмент',()=>ctx.showPersonal(settings)),b('С коробочки',ocr),b('Экспорт JSON',async()=>{
    const text=await ctx.db.exportJSON();const blob=new Blob([typeof text==='string'?text:JSON.stringify(text)],{type:'application/json'});
@@ -290,7 +311,8 @@ export function createScreens(ctx){
    finally{lock(false)}
   };
   cam.onchange=()=>void prepare(cam.files[0],true);pick.onchange=()=>void prepare(pick.files[0],true);rotation.onchange=()=>void prepare(attached);
-  p.append(status,photoPanel,b('Подготовить OCR офлайн',async()=>{await ctx.prepareOfflineOCR({onProgress:progress});status.textContent='Локальные языковые данные загружены.'}),text,b('Разобрать текст',()=>check(ctx.parseLabel(text.value))),notes,b('Проверить поля вручную',()=>{
+  const pack=offlinePanel();
+  p.append(status,photoPanel,pack,b('Подготовить OCR офлайн',async()=>{await ctx.prepareOfflineOCR({onProgress:progress});status.textContent='Локальные языковые данные загружены.';pack.querySelector('button')?.click()}),text,b('Разобрать текст',()=>check(ctx.parseLabel(text.value))),notes,b('Проверить поля вручную',()=>{
    if(busy)throw new Error('Дождитесь обработки фотографии или вернитесь назад.');
    const r=text.value.trim()?ctx.parseLabel(text.value):parsed;
    const ranges={};

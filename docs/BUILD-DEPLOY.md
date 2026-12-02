@@ -48,14 +48,26 @@ Pages отдаёт только статический артефакт; Railway
    runtime-файлы, опубликованные ранее обрезанные каталожные изображения и
    закреплённые OCR-файлы с лицензиями. Папки .git, docs, тесты, исходное фото,
    master-иконка, JSON-экспорты, личные фото и секреты не копируются.
-2. После явной приёмки владельцем объединить принятый PR с `main`. В Settings →
+2. Для разрешённой тестовой публикации из `design/industrial` не сливайте PR.
+   В Settings → Pages → Build and deployment выберите **GitHub Actions**.
+   Если у среды `github-pages` настроены ограничения веток, разрешите точную
+   ветку `design/industrial` на время теста. Не снимайте другие защиты.
+   `workflow_dispatch` требует файл workflow в ветке по умолчанию, поэтому
+   до его появления в `main` первый тестовый запуск выполняется отдельным
+   коммитом с неизменным проверенным деревом и заголовком
+   `Pages test: publish audited mobile preview` в `design/industrial`.
+   Обычные push и PR только собирают артефакт. Ручной запуск на рабочей ветке
+   с её точным SHA предусмотрен для случая, когда GitHub покажет этот workflow.
+   [Правило workflow_dispatch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch).
+
+3. После явной приёмки владельцем объединить принятый PR с `main`. В Settings →
    Pages → Build and deployment выбрать **GitHub Actions**. Среду `github-pages`
    ограничить веткой `main`. Учтите, что общий проектный адрес публичен.
-3. В Actions открыть **CNC Cutting Calc Pages**, выбрать ручной запуск на
+4. В Actions открыть **CNC Cutting Calc Pages**, выбрать ручной запуск на
    `main`, подставить в `approved_sha` точный, уже принятый SHA этой ветки.
    PR и пуши в `design/industrial` только собирают артефакт; они не публикуют.
-   Без точного SHA или на иной ветке deploy-job пропускается.
-4. Сверить публичный `build-info.json`, проверить онлайн-запуск, установку,
+   Автоматическое обновление production от push в `main` не предусмотрено.
+5. Сверить публичный `build-info.json`, проверить онлайн-запуск, установку,
    отдельную подготовку OCR, перезагрузку без сети и перенос данных.
    Локальный Chromium-прогон под подкаталогом не равен проверке опубликованного
    адреса, установленной iOS PWA или Android.
